@@ -9,7 +9,7 @@ const LOGO_LIMIT: u64 = 200
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, std.tasks.Tasks = std.tasks.PoolTasks } { run() }
+        provide { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks, std.tasks.Tasks = std.tasks.PoolTasks } { run() }
     }
 }
 
@@ -164,7 +164,7 @@ priv fn quality(p: bloodlive.player.Player) -> str {
     if f > 0 && f < 300 { "${p.video_h}p, $f fps" } else { "${p.video_h}p" }
 }
 
-priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, std.tasks.Tasks } {
+priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks, std.tasks.Tasks } {
     let exe = bloodlive.native.exe_dir()
     let dirs = bloodlive.store.dirs()
     bloodlive.store.prepare(dirs)
@@ -201,7 +201,190 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, s
     code
 }
 
-priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: std.sync.Channel<bloodlive.work.Job>, urls: std.sync.Channel<str>, done: std.sync.Channel<bloodlive.work.Done>) -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys } {
+/// What the picture on screen needs between one frame and the next.
+priv struct Reel {
+    sky: Vec<u8>
+    sky_at: f64 = -1.0
+    sky_kind: u64 = 99
+    slow_at: f64 = -1.0
+    start: u64
+    /// When the last frame was drawn, and whether the system's own loop is holding ours up.
+    drawn: u64 = 0
+    held: bool = false
+    shot: bool
+}
+
+/// Fetches the newest video frame and moves the backdrop on. True when either changed.
+priv fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel) -> bool needs { ui.WindowHost, bloodlive.native.Sys } {
+    let moved = false
+    let view = w.vp()
+    if p.ready() {
+        if p.poll() { w.invalidate() }
+        if s.t - r.slow_at > 0.4 {
+            r.slow_at = s.t
+            p.measure()
+            let q = quality(p)
+            if q != s.quality || p.stalled != s.stalled || p.tracks.len() != s.tracks.len() {
+                s.quality = q
+                s.stalled = p.stalled
+                s.tracks.clear()
+                for t in p.tracks { s.tracks.push(t.clone()) }
+                w.invalidate()
+            }
+        }
+        if s.current.is_some() && p.phase != s.phase { s.phase = p.phase; s.why = p.why.clone(); w.invalidate() }
+        if s.current.is_some() && s.phase == .Playing {
+            let dev = sh.pixel_size()
+            let scale = if view.w > 0.0 && !dev.is_empty() { dev.w.to_f32() / view.w } else { 1.0 }
+            let vw = (if s.full { view.w } else { bloodlive.view.MINI_W }) * scale
+            let vh = (if s.full { view.h } else { bloodlive.view.MINI_H }) * scale
+            // Above 1440p the copy costs more than the detail is worth.
+            let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
+            let pw = (vw * k).to_u64() / 16 * 16
+            if p.draw(pw, (vh * k * pw.to_f32() / (vw * k)).to_u64()) {
+                let id = stream(mut sh, s.video, VIDEO, p.pixels(), p.w, p.h_px)
+                if id != s.video { s.video = id; w.invalidate() }
+                moved = true
+            }
+        }
+    }
+
+    // The backdrop moves thirty times a second while it can be seen.
+    if !s.full && s.cfg.backdrop > 0 {
+        let still = s.cfg.calm || r.shot
+        if r.sky_kind != s.cfg.backdrop || (!still && s.t - r.sky_at > 0.032) {
+            r.sky_at = s.t
+            r.sky_kind = s.cfg.backdrop
+            let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
+            let look = s.skin()
+            let light: u32 = if look.sharp { look.brand } else { 0xE2E5EE }
+            if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut r.sky, look.bg, light, at) } else { bloodlive.fx.silk(mut r.sky, look.bg, light, at) }
+            let id = stream(mut sh, s.sky, SKY, r.sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
+            if id != s.sky { s.sky = id; w.invalidate() }
+            moved = true
+        }
+    }
+    moved
+}
+
+/// Builds the page if it changed and puts it on the screen.
+priv fn show(mut sh: ui.Window, mut w: ui.Scene<Msg>, s: State, moved: bool) needs { ui.WindowHost } {
+    let kind = w.step_host_with(s, mut sh, bloodlive.view.draw)
+    if !(kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut w, kind, w.wants_frame())
+    } else if moved {
+        let _ = repaint(mut sh, mut w)
+    }
+}
+
+/// A page is arriving, or something on it turns while the viewer waits.
+priv fn lively(s: State) -> bool {
+    !s.cfg.calm && (s.age() < 1.7 || (s.current.is_some() && (s.phase == .Opening || s.stalled)) || s.loading)
+}
+
+/// Anything that draws from the clock needs a fresh build each frame.
+priv fn wind(mut w: ui.Scene<Msg>, mut s: State) {
+    s.sparks.retain { k => s.t - k.born < bloodlive.fx.SPARK_LIFE }
+    if lively(s) || s.sparks.len() > 0 || s.toast_until > s.t - 0.1 || (s.full && s.t - s.stirred < 3.2) { w.invalidate() }
+}
+
+/// Pages are laid out from the window's size, so a new size needs a new build.
+priv fn fit(mut w: ui.Scene<Msg>, mut s: State) {
+    let size = w.vp()
+    if size.w != s.w || size.h != s.h {
+        s.w = size.w
+        s.h = size.h
+        w.invalidate()
+    }
+}
+
+/// Everything a frame needs, left in a box while the window waits for input. Windows and macOS do
+/// not return from that wait while a window is moved or resized, so frames are drawn from the box.
+priv struct Parked {
+    sh: ui.Window
+    w: ui.Scene<Msg>
+    s: State
+    p: bloodlive.player.Player
+    r: Reel
+}
+
+priv fn draw_parked(raw: u64, ev: Option<ui.engine.HostEvent>) -> u64 needs { ui.WindowHost, bloodlive.native.Sys } {
+    // Taken already when a frame is being drawn.
+    let .Some(k) = std.hot.try_box_take<Parked>(raw) else { return 0 }
+    let now = std.perf.now_ns()
+    // The loop is turning by itself.
+    if ev is .None && !k.r.held && now - k.r.drawn < 24_000_000 {
+        std.hot.box_put<Parked>(raw, move k)
+        return 0
+    }
+    k.r.held = true
+    k.s.t = (now - k.r.start).to_f64() / 1_000_000_000.0
+    if ev is .Some(e) {
+        let _ = k.sh.route_event_with(e, mut k.w, mut k.s, bloodlive.view.draw, bloodlive.on)
+        fit(mut k.w, mut k.s)
+    }
+    let moved = advance(mut k.sh, mut k.w, mut k.s, mut k.p, mut k.r)
+    wind(mut k.w, mut k.s)
+    show(mut k.sh, mut k.w, k.s, moved)
+    std.hot.box_put<Parked>(raw, move k)
+    1
+}
+
+/// The window has a new size, or macOS is ready for another frame, inside the system's own loop.
+@c_fn("bloodlive_live")
+pub fn on_live(_host: u64, ev: ui.engine.HostEvent, raw: u64) -> u64 {
+    if ev.kind != ui.engine.EV_RESIZE && ev.kind != ui.engine.EV_TICK { return 0 }
+    provide { std.Unsafe } { provide { ui.WindowHost, bloodlive.native.Sys } { draw_parked(raw, .Some(ev)) } }
+}
+
+/// Windows calls this about sixty times a second, in its own loop as well as in ours.
+@c_fn("bloodlive_timer")
+pub fn on_timer(_hwnd: u64, _msg: u32, raw: u64, _time: u32) {
+    provide { std.Unsafe } { provide { ui.WindowHost, bloodlive.native.Sys } { let _ = draw_parked(raw, .None) } }
+}
+
+/// Sees each message to the window before the ui does.
+@c_fn("bloodlive_press")
+pub fn on_press(window: u64, msg: u32, wp: u64, lp: u64, post: u64, pass: u64) -> u64 {
+    provide { std.Unsafe } { provide { bloodlive.native.Sys } { bloodlive.native.pressed(window, msg, wp, lp, post, pass) } }
+}
+
+shareable extern service Hooks {
+    @c_symbol("bloodlive_live") fn live() -> std.ffi.CFn<ui.LiveEventCAbi>
+    @c_symbol("bloodlive_timer") fn timer() -> std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>
+    @c_symbol("bloodlive_press") fn press() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>
+}
+
+/// Waits for input with everything parked in `raw`, then hands each event to the page. False once
+/// the window should close.
+priv fn listen(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel, mut raw: u64, wait: u64, mut ev: buf<ui.engine.HostEvent>) -> bool needs { ui.WindowHost, bloodlive.native.Sys, Hooks } {
+    let host = sh.host_handle()
+    r.drawn = std.perf.now_ns()
+    r.held = false
+    let all = Parked { sh: move sh, w: move w, s: move s, p: move p, r: move r }
+    if raw == 0 {
+        raw = std.hot.box_new<Parked>(move all)
+        bloodlive.native.tick(raw, Hooks.timer(), Hooks.press())
+    } else { std.hot.box_put<Parked>(raw, move all) }
+    let n = {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
+        ui.poll_live(host, wait, mut into, Hooks.live(), raw)
+    }
+    let Parked { sh: sh2, w: w2, s: s2, p: p2, r: r2 } = std.hot.box_take<Parked>(raw)
+    sh = move sh2
+    w = move w2
+    s = move s2
+    p = move p2
+    r = move r2
+    for i in 0..n {
+        // A click may land on what the event before it put there.
+        if i > 0 { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) }
+        if !sh.route_event_with(ev[i], mut w, mut s, bloodlive.view.draw, bloodlive.on) { return false }
+    }
+    true
+}
+
+priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: std.sync.Channel<bloodlive.work.Job>, urls: std.sync.Channel<str>, done: std.sync.Channel<bloodlive.work.Done>) -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks } {
     let s = State { cfg: bloodlive.store.load(dirs), sky: ui.ImageId.none(), video: ui.ImageId.none() }
     if flag("--theme") is .Some(name) { s.cfg.theme = if name == "blood" { 1 } else { 0 } }
     let worn = s.cfg.theme
@@ -221,15 +404,11 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
     let (wide, tall) = pair("--size", 1280, 800)
     let w = ui.Scene.open<Msg>(1024, wide, tall)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
-    let text = ui.OutlineText { advance: 8.5 }
-    let sky: Vec<u8> = Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8)
-    let start = std.perf.now_ns()
-    let sky_at: f64 = -1.0
-    let sky_kind: u64 = 99
-    let slow_at: f64 = -1.0
     let minute: i64 = 0
     let tick: u64 = 0
     let shot = has_flag("--headless-render")
+    let r = Reel { sky: Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8), start: std.perf.now_ns(), shot }
+    let parked: u64 = 0
     let asked = flag("--page") ?? "home"
     let frames = (flag("--frames") ?? "240").parse_u64() ?? 240
     let posed = false
@@ -245,8 +424,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             // A stream takes real time to open.
             if s.phase == .Opening && frames < 3000 { frames += 1 }
         }
-        s.t = if shot { tick.to_f64() / 60.0 } else { (std.perf.now_ns() - start).to_f64() / 1_000_000_000.0 }
-        let vp = w.vp()
+        s.t = if shot { tick.to_f64() / 60.0 } else { (std.perf.now_ns() - r.start).to_f64() / 1_000_000_000.0 }
         if was_calm != s.cfg.calm {
             was_calm = s.cfg.calm
             w.prefer(if s.cfg.calm || sh.has_cap(ui.CAP_REDUCE_MOTION) { .Reduced } else { .Full })
@@ -316,74 +494,22 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         s.now = now
         if now / 30 != minute { minute = now / 30; w.invalidate() }
 
-        // Playback state, and the newest picture.
-        let paint = false
-        if p.ready() {
-            if p.poll() { w.invalidate() }
-            if s.t - slow_at > 0.4 {
-                slow_at = s.t
-                p.measure()
-                let q = quality(p)
-                if q != s.quality || p.stalled != s.stalled || p.tracks.len() != s.tracks.len() {
-                    s.quality = q
-                    s.stalled = p.stalled
-                    s.tracks.clear()
-                    for t in p.tracks { s.tracks.push(t.clone()) }
-                    w.invalidate()
-                }
-            }
-            if s.current.is_some() && p.phase != s.phase { s.phase = p.phase; s.why = p.why.clone(); w.invalidate() }
-            if s.current.is_some() && s.phase == .Playing {
-                let dev = sh.pixel_size()
-                let scale = if vp.w > 0.0 && !dev.is_empty() { dev.w.to_f32() / vp.w } else { 1.0 }
-                let vw = (if s.full { vp.w } else { bloodlive.view.MINI_W }) * scale
-                let vh = (if s.full { vp.h } else { bloodlive.view.MINI_H }) * scale
-                // Above 1440p the copy costs more than the detail is worth.
-                let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
-                let pw = (vw * k).to_u64() / 16 * 16
-                if p.draw(pw, (vh * k * pw.to_f32() / (vw * k)).to_u64()) {
-                    let id = stream(mut sh, s.video, VIDEO, p.pixels(), p.w, p.h_px)
-                    if id != s.video { s.video = id; w.invalidate() }
-                    paint = true
-                }
-            }
-        }
-
+        let moved = advance(mut sh, mut w, mut s, mut p, mut r)
         if s.cfg.theme != worn {
             worn = s.cfg.theme
             fonts(mut sh, exe, worn)
-            sky_kind = 9
+            r.sky_kind = 9
             w.invalidate()
-        }
-
-        // The backdrop, thirty times a second while it can be seen.
-        if !s.full && s.cfg.backdrop > 0 {
-            let still = s.cfg.calm || shot
-            if sky_kind != s.cfg.backdrop || (!still && s.t - sky_at > 0.032) {
-                sky_at = s.t
-                sky_kind = s.cfg.backdrop
-                let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
-                let look = s.skin()
-                let light: u32 = if look.sharp { look.brand } else { 0xE2E5EE }
-                if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut sky, look.bg, light, at) } else { bloodlive.fx.silk(mut sky, look.bg, light, at) }
-                let id = stream(mut sh, s.sky, SKY, sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
-                if id != s.sky { s.sky = id; w.invalidate() }
-                paint = true
-            }
         }
 
         want_logos(mut s, mut sh, urls, tick)
 
-        // Anything that draws from the clock needs a fresh build each frame.
-        s.sparks.retain { k => s.t - k.born < bloodlive.fx.SPARK_LIFE }
-        let entering = !s.cfg.calm && s.age() < 1.7
-        let waiting = !s.cfg.calm && ((s.current.is_some() && (s.phase == .Opening || s.stalled)) || s.loading)
-        if entering || waiting || s.sparks.len() > 0 || s.toast_until > s.t - 0.1 || (s.full && s.t - s.stirred < 3.2) { w.invalidate() }
-
-        let busy = entering || waiting || s.sparks.len() > 0 || s.phase == .Playing || w.wants_frame()
+        wind(mut w, mut s)
+        let lively = lively(s)
+        let busy = lively || s.sparks.len() > 0 || s.phase == .Playing || w.wants_frame()
         // With nobody at the controls only slow, decorative movement is left, and thirty frames a
         // second are enough for it.
-        let resting = !entering && !waiting && s.sparks.is_empty() && s.phase != .Playing && s.t - s.stirred > 1.5
+        let resting = !lively && s.sparks.is_empty() && s.phase != .Playing && s.t - s.stirred > 1.5
         if resting && !shot { std.time.sleep(std.time.millis(28)) }
         for i in 0..16u64 { ev[i].kind = 0 }
         // The built-in offscreen mode types a test script, so pictures do not listen to it.
@@ -403,17 +529,10 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000_000 + tick * 16_666_667 }, bloodlive.view.draw, bloodlive.on)
             tick < frames
         } else {
-            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
-            sh.poll_inputs_with(if !busy { 12 } else if resting { 0 } else { 2 }, mut into, mut w, mut s, text, bloodlive.view.draw, bloodlive.on)
+            listen(mut sh, mut w, mut s, mut p, mut r, mut parked, if !busy { 12 } else if resting { 0 } else { 2 }, mut ev)
         }
         if !open { break }
-        // Pages are laid out from the window's size, so a new size needs a new build.
-        let size = w.vp()
-        if size.w != s.w || size.h != s.h {
-            s.w = size.w
-            s.h = size.h
-            w.invalidate()
-        }
+        fit(mut w, mut s)
         for i in 0..16u64 {
             let e = ev[i]
             if e.kind == ui.engine.EV_MOVE || e.kind == ui.engine.EV_DOWN {
@@ -451,13 +570,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         // A picture only needs its last frames drawn, which matters where there is no graphics card.
         let hide = shot && tick + 3 < frames
         if shot && !hide { w.invalidate() }
-        let kind = w.step_host_with(s, mut sh, bloodlive.view.draw)
-        if hide { continue }
-        if !(kind is ui.engine.FrameKind.Idle) {
-            let _ = sh.present(mut w, kind, w.wants_frame())
-        } else if paint {
-            let _ = repaint(mut sh, mut w)
-        }
+        if hide { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) } else { show(mut sh, mut w, s, moved) }
     }
     if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else { let _ = bloodlive.store.save(dirs, s.cfg) }
     p.close()

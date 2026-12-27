@@ -4,6 +4,13 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-27
+
+### Fixed
+
+- The picture stopped while the window was being moved or resized, although the sound went on. It now keeps playing, and pages follow the window's size as you drag.
+- Enter, Esc and the arrow keys did nothing in the channel search.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
@@ -35,5 +42,6 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.2.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.1
 [0.2.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.0
 [0.1.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.1.0

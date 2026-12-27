@@ -162,7 +162,7 @@ pub struct State {
 }
 
 pub const FREE_LIST: str = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.2.1"
 pub const ASPECTS: [str; 4] = ["Fit", "16:9", "4:3", "Fill"]
 
 pub fn State.skin(s: State) -> bloodlive.theme.Skin { bloodlive.theme.skin(s.cfg.theme) }

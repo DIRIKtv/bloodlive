@@ -23,6 +23,10 @@ pub shareable extern service Sys {
     @indirect fn get_f64(fp: u64, h: u64, @ptr name: [u8], fmt: i32, mut out: f64) -> i32;
     @indirect fn u_f64(fp: u64, h: u64, timeout: f64) -> u64;
     @indirect fn u_buf(fp: u64, a: u64, @ptr mut out: [u8], n: u32) -> u32;
+    @indirect fn find_window(fp: u64, parent: u64, after: u64, @ptr class: [u8], title: u64) -> u64;
+    @indirect fn set_timer(fp: u64, window: u64, id: u64, ms: u32, proc: std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>) -> u64;
+    @indirect fn subclass(fp: u64, window: u64, proc: std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>, id: u64, extra: u64) -> i32;
+    @indirect fn message(fp: u64, window: u64, msg: u32, wp: u64, lp: u64) -> u64;
     @indirect fn i_buf2(fp: u64, @ptr mut out: [u8], @ptr mut size: [u8]) -> i32;
 }
 
@@ -125,6 +129,39 @@ pub fn to_utf16(s: str) -> Vec<u8> {
     out.push(0)
     out.push(0)
     out
+}
+
+/// Has Windows call `proc` (window, message, `id`, time) about sixty times a second, also while it is moving or resizing
+/// this thread's window, and shows `press` each message first (see `pressed`). Elsewhere it does nothing.
+pub fn tick(id: u64, proc: std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>, press: std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>) needs { Sys } {
+    if !(std.os.target() is .Windows) { return }
+    let user = open("user32.dll")
+    let next = find(user, "FindWindowExW")
+    let owner = find(user, "GetWindowThreadProcessId")
+    let timer = find(user, "SetTimer")
+    let me = find(open("kernel32.dll"), "GetCurrentThreadId")
+    if next == 0 || owner == 0 || timer == 0 || me == 0 { return }
+    let class = to_utf16("BloodUiWindowClass")
+    let mine = (Sys.p0(me) & 0xFFFF_FFFF).to_u32()
+    let w: u64 = 0
+    while true {
+        w = Sys.find_window(next, 0, w, class, 0)
+        if w == 0 { return }
+        if Sys.i2(owner, w, 0).to_u32() == mine { break }
+    }
+    let _ = Sys.set_timer(timer, w, id, 10, proc)
+    let shell = open("comctl32.dll")
+    let hook = find(shell, "SetWindowSubclass")
+    let pass = find(shell, "DefSubclassProc")
+    let post = find(user, "PostMessageW")
+    if hook != 0 && pass != 0 && post != 0 { let _ = Sys.subclass(hook, w, press, post, pass) }
+}
+
+/// A press on the title bar makes Windows wait half a second for the mouse to move, with timers stopped. A made-up
+/// move, outside the page, ends that wait. `post` and `pass` are PostMessageW and DefSubclassProc.
+pub fn pressed(window: u64, msg: u32, wp: u64, lp: u64, post: u64, pass: u64) -> u64 needs { Sys } {
+    if msg == 0xA1 && wp == 2 { let _ = Sys.message(post, window, 0x200, 0, 0xFFFF_FFFF) }
+    Sys.message(pass, window, msg, wp, lp)
 }
 
 /// The folder the running program is in, or "" when the system will not say.

@@ -303,12 +303,7 @@ priv fn keys(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
     v.key(.Escape, none, .Escape)
     v.key(letter('k'), ui.Mods { ctrl: true }, .Find)
     v.key(letter('k'), ui.Mods { cmd: true }, .Find)
-    if s.finding {
-        v.key(.Down, none, .Move(1))
-        v.key(.Up, none, .Move(-1))
-        v.key(.Enter, none, .Accept)
-        return
-    }
+    if s.finding { return }
     if s.page == .Welcome && !s.full { v.key(.Enter, none, .Accept); return }
     if s.current.is_some() {
         v.key(.Space, none, .TogglePause)

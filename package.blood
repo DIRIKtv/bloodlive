@@ -1,7 +1,7 @@
 /// BloodLive: a native IPTV player.
 Package {
     name: "bloodlive"
-    version: "0.2.0"
+    version: "0.2.1"
     toolchain: "0.0.25"
     entry: "bloodlive.main"
     src: "src"
@@ -18,7 +18,7 @@ Package {
         copyright: "BloodLive contributors, MIT license"
     }
     ffi: Ffi {
-        symbols: ["LoadLibraryExA", "GetProcAddress", "dlopen", "dlsym", "memmove", "@indirect"]
+        symbols: ["LoadLibraryExA", "GetProcAddress", "dlopen", "dlsym", "memmove", "bloodlive_live", "bloodlive_timer", "bloodlive_press", "@indirect"]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

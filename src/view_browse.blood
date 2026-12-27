@@ -352,6 +352,11 @@ pub fn find(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let scrim = v.style(ui.Style { overlay: true, bg: .Some(bloodlive.theme.tint(0x000000, 0.78)), fade_enter: true, fade_exit: true })
     v.col("find", ui.Box { w: .Fill, h: .Fill, align: .Center, style: scrim, pad: ui.Insets { left: 24.0, right: 24.0, top: std.num.max(vp.h * 0.12, 24.0), bottom: 24.0 } }) { mut v =>
         v.on_click(.CloseFind)
+        // Keys declared outside a layer that covers the page do not reach it.
+        v.key(.Escape, ui.Mods {}, .CloseFind)
+        v.key(.Down, ui.Mods {}, .Move(1))
+        v.key(.Up, ui.Mods {}, .Move(-1))
+        v.key(.Enter, ui.Mods {}, .Accept)
         let w = std.num.min(vp.w - 48.0, 640.0)
         let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.RADIUS), bg: .Some(bloodlive.theme.ink(sk.card)), border_w: 1.0, border: .Some(bloodlive.theme.ink(sk.line)), clip_children: true })
         v.col("sheet", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, style: st }) { mut v =>

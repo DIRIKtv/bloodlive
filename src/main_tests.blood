@@ -25,3 +25,34 @@ test "a new moving picture reaches a page that has not changed" {
         sh.close()
     }
 }
+
+/// Opens the search for "night", lets it fade in, and presses `leave`.
+priv fn search_then(leave: ui.KeyIn) -> State needs { ui.WindowHost } {
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
+    let s = State { cfg: bloodlive.store.Config {}, sky: ui.ImageId.none(), video: ui.ImageId.none(), w: 1280.0, h: 800.0 }
+    s.page = .Home
+    s.take_library(bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1,Morning\nhttp://a/2\n#EXTINF:-1,Night Drive\nhttp://a/1\n"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bloodlive.view.draw)
+    w.input_with(mut s, ui.Input.Key { key: ui.KeyIn.Char { ch: 107 }, mods: ui.Mods { ctrl: true } }, bloodlive.view.draw, bloodlive.on)
+    assert s.finding
+    s.query = "night"
+    s.search()
+    // It only covers the page, and takes the keys, once it can be seen.
+    for i in 1..61u64 {
+        w.input_with(mut s, ui.Input.Tick { now_ns: i * 16_666_667 }, bloodlive.view.draw, bloodlive.on)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, bloodlive.view.draw)
+    }
+    w.input_with(mut s, ui.Input.Key { key: leave }, bloodlive.view.draw, bloodlive.on)
+    s
+}
+
+test "escape closes the search and enter opens the channel it found" {
+    provide { ui.WindowHost } {
+        let closed = search_then(.Escape)
+        assert !closed.finding && closed.current.is_none()
+        let opened = search_then(.Enter)
+        assert !opened.finding && opened.full && opened.current == .Some(1)
+    }
+}
