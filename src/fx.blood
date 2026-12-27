@@ -180,13 +180,13 @@ priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a))
 priv fn put(mut px: Vec<u8>, at: u64, r: f32, g: f32, b: f32, x: u64, y: u64) {
     // A small ordered dither hides the steps between neighbouring dark shades.
     let d = ((x * 5 + y * 3) % 8).to_f32() / 8.0
-    px[at] = (b + d).to_u8()
+    px[at] = (r + d).to_u8()
     px[at + 1] = (g + d).to_u8()
-    px[at + 2] = (r + d).to_u8()
+    px[at + 2] = (b + d).to_u8()
     px[at + 3] = 255
 }
 
-/// Aurora: a curtain of light hanging from the top edge, BGRA, `t` in seconds.
+/// Aurora: a curtain of light hanging from the top edge, RGBA, `t` in seconds.
 pub fn aurora(mut px: Vec<u8>, t: f32) {
     let br = channel(bloodlive.theme.BG, 16)
     let bg = channel(bloodlive.theme.BG, 8)

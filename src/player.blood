@@ -89,9 +89,9 @@ pub fn open(dir: str, software: bool) -> Player needs { bloodlive.native.Sys } {
     }
     let mem: Vec<u8> = Vec.filled<u8>(256, 0u8)
     let base = bloodlive.native.addr(mut mem)
-    // [0] context, [16] "sw", [32] "bgra", [48] width and height, [56] stride, [64..] parameters.
+    // [0] context, [16] "sw", [32] "rgba", [48] width and height, [56] stride, [64..] parameters.
     mem[16] = 's'; mem[17] = 'w'
-    mem[32] = 'b'; mem[33] = 'g'; mem[34] = 'r'; mem[35] = 'a'
+    mem[32] = 'r'; mem[33] = 'g'; mem[34] = 'b'; mem[35] = 'a'
     bloodlive.native.put(mut mem, 64, 1)
     bloodlive.native.put(mut mem, 72, base + 16)
     if bloodlive.native.Sys.i3(api.rc_new, base, h, base + 64) < 0 {

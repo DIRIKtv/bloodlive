@@ -133,6 +133,18 @@ priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>,
     }
 }
 
+/// Shows new RGBA pixels as the moving picture `id`, and returns the id to draw it by. Where the
+/// window has no slots for moving pictures (Linux) an ordinary image is replaced instead.
+priv fn stream(mut sh: ui.Window, id: ui.ImageId, slot: ui.ExternalSlot, px: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+    if sh.has_cap(ui.CAP_EXTERNAL_TEX) {
+        let _ = sh.upload_external(slot, px, w, h, .Rgba8)
+        return ui.ImageId.external(slot)
+    }
+    let next = sh.replace_image(id, px, w, h)
+    // A failed upload leaves the last picture up.
+    if next.is_none() { id } else { next }
+}
+
 /// "1080p, 50 fps" from what the decoder reports.
 priv fn quality(p: bloodlive.player.Player) -> str {
     if p.video_h == 0 { return "" }
@@ -178,7 +190,7 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, s
 }
 
 priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: std.sync.Channel<bloodlive.work.Job>, urls: std.sync.Channel<str>, done: std.sync.Channel<bloodlive.work.Done>) -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys } {
-    let s = State { cfg: bloodlive.store.load(dirs), sky: ui.ImageId.external(SKY), video: ui.ImageId.external(VIDEO) }
+    let s = State { cfg: bloodlive.store.load(dirs), sky: ui.ImageId.none(), video: ui.ImageId.none() }
     s.volume = s.cfg.volume()
     s.w = pair("--size", 1280, 800).0
     s.h = pair("--size", 1280, 800).1
@@ -315,7 +327,8 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
                 let pw = (vw * k).to_u64() / 16 * 16
                 if p.draw(pw, (vh * k * pw.to_f32() / (vw * k)).to_u64()) {
-                    let _ = sh.upload_external(VIDEO, p.pixels(), p.w, p.h_px, .Bgra8)
+                    let id = stream(mut sh, s.video, VIDEO, p.pixels(), p.w, p.h_px)
+                    if id != s.video { s.video = id; w.invalidate() }
                     paint = true
                 }
             }
@@ -329,7 +342,8 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 sky_kind = s.cfg.backdrop
                 let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
                 if s.cfg.backdrop == 0 { bloodlive.fx.aurora(mut sky, at) } else { bloodlive.fx.silk(mut sky, at) }
-                let _ = sh.upload_external(SKY, sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H, .Bgra8)
+                let id = stream(mut sh, s.sky, SKY, sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
+                if id != s.sky { s.sky = id; w.invalidate() }
                 paint = true
             }
         }
