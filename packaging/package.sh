@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds a release archive for this system into dist/: sh packaging/package.sh
-# Windows needs $MPV_DLL (libmpv-2.dll). Linux needs $BLOOD_CC, see packaging/linux-cc.sh.
+# Windows needs $MPV_DLL (libmpv-2.dll). Linux needs wgpu-native in /usr/local.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood | head -n 1)

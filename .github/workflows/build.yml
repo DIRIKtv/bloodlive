@@ -70,10 +70,10 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_VERSION/wgpu-linux-x86_64-release.zip"
           unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
-          # Only the static library stays, so the app does not need wgpu-native at run time.
-          rm -f "$RUNNER_TEMP"/wgpu/lib/*.so
-          chmod +x packaging/linux-cc.sh
-          { echo "WGPU=$RUNNER_TEMP/wgpu"; echo "CLANG=clang-19"; echo "BLOOD_CC=$PWD/packaging/linux-cc.sh"; } >> "$GITHUB_ENV"
+          # Only the static library, so the app does not need wgpu-native at run time.
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/." /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.a" /usr/local/lib/
+          echo "BLOOD_CC=$(command -v clang-19)" >> "$GITHUB_ENV"
       - run: blood pkg fetch
       - run: blood check
       - run: blood test

@@ -107,7 +107,7 @@ address if they have one. Set `BLOODLIVE_HOME` to keep everything in a folder of
 You need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and, for each system:
 
 - **Windows:** LLVM and the Visual Studio C++ build tools. Put `libmpv-2.dll` next to the program.
-- **Linux:** Clang 19, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) 29, and the packages listed in [`build.yml`](.github/workflows/build.yml).
+- **Linux:** Clang 19, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) 29 with its `include` and `lib` folders copied into `/usr/local`, and the packages listed in [`build.yml`](.github/workflows/build.yml).
 - **macOS:** Xcode Command Line Tools 16.3 and `brew install mpv`.
 
 ```sh
@@ -118,7 +118,7 @@ blood test
 blood build -o build/bloodlive        # build/bloodlive.exe on Windows
 ```
 
-On Linux, build with `WGPU=/path/to/wgpu-native CLANG=clang-19 BLOOD_CC=packaging/linux-cc.sh` in front.
+If `clang` is not version 19 or newer on your system, set `BLOOD_CC=/usr/bin/clang-19` first.
 
 Blood is a young language and still changes between versions, so `package.blood` pins the exact compiler.
 
