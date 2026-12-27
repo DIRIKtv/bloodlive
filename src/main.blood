@@ -406,7 +406,11 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             if r != s.guide_row { s.guide_row = r; w.invalidate() }
         }
 
+        // A picture only needs its last frames drawn, which matters where there is no graphics card.
+        let hide = shot && tick + 3 < frames
+        if shot && !hide { w.invalidate() }
         let kind = w.step_host_with(s, mut sh, bloodlive.view.draw)
+        if hide { continue }
         if !(kind is ui.engine.FrameKind.Idle) {
             let _ = sh.present(mut w, kind, w.wants_frame())
         } else if paint {
