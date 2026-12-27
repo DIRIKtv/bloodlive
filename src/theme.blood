@@ -1,16 +1,23 @@
-/// The look in one place: near-black violet ground, two purples, hairline borders, Figtree.
+/// The look in one place: neutral near-black ground, charcoal panels without outlines, white text,
+/// grey labels, Figtree. Colour is left to the channels' own logos and pictures.
 namespace bloodlive.theme
 
-pub const BG: u32 = 0x060010
-pub const CARD: u32 = 0x0D0716
-pub const RAISED: u32 = 0x1A1026
-pub const LINE: u32 = 0x392E4E
-pub const TEXT: u32 = 0xFFFFFF
-pub const SOFT: u32 = 0xC9C2D6
-pub const MUTED: u32 = 0x9A90AE
-pub const ACCENT: u32 = 0x5227FF
-pub const LILAC: u32 = 0xB19EEF
-pub const LIVE: u32 = 0xFF4D6D
+pub const BG: u32 = 0x0B0B0C
+/// Panels and cards.
+pub const CARD: u32 = 0x151517
+pub const CARD_OVER: u32 = 0x1B1B1E
+/// Windows cut into a panel: pictures, fields, the row that is picked.
+pub const WELL: u32 = 0x0B0B0C
+/// Quiet buttons, badges, and whatever is picked on a dark ground.
+pub const RAISED: u32 = 0x252628
+pub const RAISED_OVER: u32 = 0x313235
+pub const LINE: u32 = 0x252628
+pub const TEXT: u32 = 0xFAFAFA
+pub const SOFT: u32 = 0xC6C7CB
+pub const MUTED: u32 = 0x96979D
+pub const HINT: u32 = 0x85868C
+/// The time line in the guide and the hearts: the only colour of the app's own.
+pub const LIVE: u32 = 0xFF4D57
 
 /// Figtree, in the four weights the app loads at start.
 pub const REGULAR: u8 = 16
@@ -18,7 +25,9 @@ pub const MEDIUM: u8 = 17
 pub const SEMIBOLD: u8 = 18
 pub const BOLD: u8 = 19
 
-pub const RADIUS: f32 = 20.0
+pub const RADIUS: f32 = 18.0
+/// Buttons, fields and tabs.
+pub const ROUND: f32 = 12.0
 
 pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 pub fn tint(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }

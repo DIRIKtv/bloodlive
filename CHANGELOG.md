@@ -16,7 +16,7 @@ The first release.
 - A programme guide from XMLTV, plain or gzipped, found through the playlist or given by hand.
 - Search from anywhere with Ctrl+K (Cmd+K on a Mac).
 - A player with full screen, volume, audio tracks, subtitles, picture shape and a channel list. It shrinks to a corner while you browse.
-- A look modelled on React Bits: aurora and silk backdrops, cards that light up under the pointer, a gliding navigation pill, split and decrypted text, and a dock that swells. "Reduce motion" turns the movement off.
+- A look modelled on React Bits: near-black with charcoal panels and white text, so the only colour comes from your channels. Cards light up under the pointer, the menu's highlight glides, titles arrive letter by letter, and the player's buttons swell. Settings has two optional backdrops, silk and aurora, and "Reduce motion" turns the movement off.
 - Downloads for Windows, Linux and macOS.
 
 ### Known limits

@@ -2,7 +2,7 @@
 import math
 import pathlib
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 S = 2048
 out = pathlib.Path(__file__).resolve().parent.parent / "assets" / "icon"
@@ -28,15 +28,13 @@ def drop(k, ox, oy):
 def draw(pad):
     tile = Image.new("L", (S, S), 0)
     ImageDraw.Draw(tile).rounded_rectangle((pad, pad, S - pad, S - pad), (S - 2 * pad) * 0.225, fill=255)
-    art = ramp((42, 20, 78), (9, 2, 22), pad, S - pad)
+    art = ramp((37, 38, 40), (13, 13, 14), pad, S - pad)
     k = (S - 2 * pad) * 0.033
     ox, oy = S / 2 - 12 * k, S / 2 - 12.2 * k
     shape = Image.new("L", (S, S), 0)
     ImageDraw.Draw(shape).polygon(drop(k, ox, oy), fill=255)
-    glow = shape.filter(ImageFilter.GaussianBlur(S * 0.05)).point(lambda v: v * 0.55)
-    art.paste((112, 60, 255), mask=glow)
-    art.paste(ramp((255, 92, 122), (82, 39, 255), oy + 1.5 * k, oy + 22.5 * k), mask=shape)
-    ImageDraw.Draw(art).polygon([(ox + x * k, oy + y * k) for x, y in ((9.9, 11.4), (9.9, 18.2), (15.8, 14.8))], fill=(255, 255, 255))
+    art.paste((250, 250, 250), mask=shape)
+    ImageDraw.Draw(art).polygon([(ox + x * k, oy + y * k) for x, y in ((9.9, 11.4), (9.9, 18.2), (15.8, 14.8))], fill=(18, 18, 20))
     art = art.convert("RGBA")
     art.putalpha(tile)
     return art

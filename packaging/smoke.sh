@@ -16,8 +16,8 @@ sleep 1
 BLOODLIVE_HOME="$PWD/.demo"
 command -v cygpath > /dev/null && BLOODLIVE_HOME=$(cygpath -w "$BLOODLIVE_HOME")
 export BLOODLIVE_HOME
-sh tools/shots.sh "$exe" shots home live guide settings welcome search
-pages="home live guide settings welcome search"
+sh tools/shots.sh "$exe" shots home live guide settings welcome search aurora
+pages="home live guide settings welcome search aurora"
 if [ -f .demo/www/clip.ts ]; then sh tools/shots.sh "$exe" shots player; pages="$pages player"
     grep "playing: 720p" shots/player.log || { cat shots/player.log; echo "The clip did not play"; exit 1; }
 fi

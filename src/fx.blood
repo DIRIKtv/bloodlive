@@ -1,5 +1,5 @@
-/// The React Bits effects, rebuilt on Blood's canvas and text: SplitText, GradientText,
-/// ShinyText, DecryptedText, CountUp, SpotlightCard, StarBorder, ClickSpark, Aurora and Silk.
+/// The React Bits effects, rebuilt on Blood's canvas and text: SplitText, ShinyText,
+/// DecryptedText, CountUp, SpotlightCard, ClickSpark, Aurora and Silk.
 namespace bloodlive.fx
 
 pub fn clamp(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
@@ -22,16 +22,12 @@ priv fn glyph<M>(mut v: ui.View<M>, ix: u64, c: u32, size: f32, face: u8, ink: u
     }
 }
 
-/// SplitText with GradientText's colouring: letters rise in one after another, running from
-/// `from` to `to` across the line.
-pub fn split<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, from: u32, to: u32, age: f32) {
-    let n: u64 = 0
-    for _c in s.chars() { n += 1 }
+/// SplitText: letters rise in one after another.
+pub fn split<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, age: f32) {
+    let ink = bloodlive.theme.ink(bloodlive.theme.TEXT)
     v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(size * 1.3) }) { mut v =>
         let i: u64 = 0
         for c in s.chars() {
-            let t = if n > 1 { i.to_f32() / (n - 1).to_f32() } else { 0.0 }
-            let ink = ui.Color.mix_srgb(bloodlive.theme.ink(from), bloodlive.theme.ink(to), t)
             glyph(mut v, i, c, size, face, ink, out_cubic((age - 0.022 * i.to_f32()) / 0.55))
             i += 1
         }
@@ -103,19 +99,6 @@ pub fn spotlight<M>(mut v: ui.View<M>, w: f32, h: f32, x: f32, y: f32, rgb: u32,
     v.decorative()
 }
 
-/// StarBorder: two glints chasing each other along the top and bottom edges of a capsule.
-pub fn star_border<M>(mut v: ui.View<M>, w: f32, h: f32, r: f32, rgb: u32) {
-    v.canvas("star", ui.Size { w, h }) { mut c, _ =>
-        let st = ui.canvas.StrokeStyle {
-            width: 1.6, ink: bloodlive.theme.ink(rgb), s1: 0.34, tail_feather_px: w * 0.3, caps: ui.CAP_ROUND
-            drift: ui.canvas.Drift.Slide { period_ns: 7_000_000_000 }
-        }
-        c.line(ui.canvas.Pt.new(r, 0.8), ui.canvas.Pt.new(w - r, 0.8), st)
-        c.line(ui.canvas.Pt.new(w - r, h - 0.8), ui.canvas.Pt.new(r, h - 0.8), st)
-    }
-    v.decorative()
-}
-
 /// ClickSpark: eight short lines that fly out from a click.
 @derive(Copy)
 pub struct Spark { pub x: f32, pub y: f32, pub born: f64 }
@@ -165,16 +148,6 @@ priv fn noise(x: f32) -> f32 {
 
 priv fn channel(rgb: u32, shift: u32) -> f32 { ((rgb >> shift) & 255).to_f32() }
 
-priv fn ramp(a: u32, b: u32, c: u32, t: f32, shift: u32) -> f32 {
-    if t < 0.5 {
-        let u = t * 2.0
-        channel(a, shift) * (1.0 - u) + channel(b, shift) * u
-    } else {
-        let u = t * 2.0 - 1.0
-        channel(b, shift) * (1.0 - u) + channel(c, shift) * u
-    }
-}
-
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a)); t * t * (3.0 - 2.0 * t) }
 
 priv fn put(mut px: Vec<u8>, at: u64, r: f32, g: f32, b: f32, x: u64, y: u64) {
@@ -186,7 +159,7 @@ priv fn put(mut px: Vec<u8>, at: u64, r: f32, g: f32, b: f32, x: u64, y: u64) {
     px[at + 3] = 255
 }
 
-/// Aurora: a curtain of light hanging from the top edge, RGBA, `t` in seconds.
+/// Aurora: a curtain of pale light hanging from the top edge, RGBA, `t` in seconds.
 pub fn aurora(mut px: Vec<u8>, t: f32) {
     let br = channel(bloodlive.theme.BG, 16)
     let bg = channel(bloodlive.theme.BG, 8)
@@ -195,19 +168,16 @@ pub fn aurora(mut px: Vec<u8>, t: f32) {
         let u = x.to_f32() / SKY_W.to_f32()
         let n = noise(u * 2.3 + t * 0.11) * 0.62 + noise(u * 5.1 - t * 0.17 + 40.0) * 0.38
         let lift = std.f32.exp(n * 0.55)
-        let r = ramp(0x3A29FF, 0xFF94B4, 0xFF3232, u, 16)
-        let g = ramp(0x3A29FF, 0xFF94B4, 0xFF3232, u, 8)
-        let b = ramp(0x3A29FF, 0xFF94B4, 0xFF3232, u, 0)
         for y in 0..SKY_H {
             let up = 1.0 - y.to_f32() / SKY_H.to_f32()
             let level = 0.6 * (up * 2.0 - lift + 0.1)
-            let a = smooth(-0.05, 0.75, level) * clamp(level) * 0.62
-            put(mut px, (y * SKY_W + x) * 4, br * (1.0 - a) + r * a, bg * (1.0 - a) + g * a, bb * (1.0 - a) + b * a, x, y)
+            let a = smooth(-0.05, 0.75, level) * clamp(level) * 0.30
+            put(mut px, (y * SKY_W + x) * 4, br * (1.0 - a) + 226.0 * a, bg * (1.0 - a) + 229.0 * a, bb * (1.0 - a) + 238.0 * a, x, y)
         }
     }
 }
 
-/// Silk: slow diagonal folds of violet cloth.
+/// Silk: slow diagonal folds of graphite cloth.
 pub fn silk(mut px: Vec<u8>, t: f32) {
     for y in 0..SKY_H {
         let v = y.to_f32() / SKY_H.to_f32()
@@ -216,7 +186,7 @@ pub fn silk(mut px: Vec<u8>, t: f32) {
             let fold = v + 0.03 * std.f32.sin(8.0 * u - t * 0.6)
             let p = 0.6 + 0.4 * std.f32.sin(5.0 * (u + fold + std.f32.cos(3.0 * u + 5.0 * fold) + 0.02 * t) + std.f32.sin(20.0 * (u + fold - 0.1 * t) * 0.18))
             let k = p * p * 0.34
-            put(mut px, (y * SKY_W + x) * 4, 6.0 + 96.0 * k, 58.0 * k, 16.0 + 190.0 * k, x, y)
+            put(mut px, (y * SKY_W + x) * 4, 11.0 + 92.0 * k, 11.0 + 93.0 * k, 12.0 + 97.0 * k, x, y)
         }
     }
 }

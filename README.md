@@ -28,7 +28,7 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 - **Guide:** XMLTV, plain or gzipped. BloodLive uses the guide your playlist or provider names, or one you give it.
 - **Player:** full screen, audio tracks, subtitles, picture shape, and a small player that stays while you browse.
 - **Finding things:** search, categories, favorites and recent channels.
-- **Movement:** an aurora or silk backdrop, or none. "Reduce motion" in Settings stops all of it.
+- **Movement:** cards light up under the pointer, titles arrive letter by letter, and a silk or aurora backdrop is there if you want one. "Reduce motion" in Settings stops all of it.
 
 Films and series from Xtream providers are not supported yet.
 

@@ -31,6 +31,7 @@ priv fn pose(mut s: State, name: str) {
         "login" => { s.go(.Welcome); s.form = Form { kind: 2, url: "http://provider.example:8080", user: "viewer", pass: "abcdefgh", error: "The server refused this login." } }
         "music" => { s.shelf = .Favorites; s.fill(); s.go(.Live) }
         "silk" => s.cfg.backdrop = 1
+        "aurora" => s.cfg.backdrop = 2
         "failed" => if s.lib.channels.len() > 0 { s.tune(s.lib.channels.len() - 1) }
         "search" => { s.finding = true; s.query = "ni"; s.search() }
         "player" | "mini" | "panel" | "menu" => {
@@ -243,7 +244,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             let acts = std.mem.take(mut s.todo)
             for act in move acts {
                 match move act {
-                    .Save => { if !bloodlive.store.save(dirs, s.cfg) { s.say("Settings could not be saved.") } }
+                    .Save => { if !shot && !bloodlive.store.save(dirs, s.cfg) { s.say("Settings could not be saved.") } }
                     .Load { fresh } => {
                         if s.cfg.source(s.cfg.active) is .Some(i) {
                             let _ = jobs.send(.Library { source: s.cfg.sources[i].clone(), fresh })
@@ -336,13 +337,13 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         }
 
         // The backdrop, thirty times a second while it can be seen.
-        if !s.full && s.cfg.backdrop < 2 {
+        if !s.full && s.cfg.backdrop > 0 {
             let still = s.cfg.calm || shot
             if sky_kind != s.cfg.backdrop || (!still && s.t - sky_at > 0.032) {
                 sky_at = s.t
                 sky_kind = s.cfg.backdrop
                 let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
-                if s.cfg.backdrop == 0 { bloodlive.fx.aurora(mut sky, at) } else { bloodlive.fx.silk(mut sky, at) }
+                if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut sky, at) } else { bloodlive.fx.silk(mut sky, at) }
                 let id = stream(mut sh, s.sky, SKY, sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
                 if id != s.sky { s.sky = id; w.invalidate() }
                 paint = true

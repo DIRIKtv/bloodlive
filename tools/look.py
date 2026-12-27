@@ -1,5 +1,5 @@
 """Fails unless each PNG given was drawn: right size, not one flat colour, and not like another.
-The home page must also show the aurora: a top edge whose shades change from left to right."""
+The aurora page must also show its backdrop: a top edge whose shades change from left to right."""
 import hashlib
 import pathlib
 import struct
@@ -27,8 +27,9 @@ for name in sys.argv[1:]:
     pixels = zlib.decompress(data)
     colours = len({pixels[i:i + 4] for i in range(1, len(pixels) - 4, 4001)})
     digest = hashlib.sha256(pixels).hexdigest()
-    ok = w >= 1280 and h >= 800 and colours > 40 and digest not in seen
-    if path.stem == "home":
+    # Text on a plain page gives about 40 shades; a playing clip gives many more.
+    ok = w >= 1280 and h >= 800 and colours > (60 if path.stem == "player" else 25) and digest not in seen
+    if path.stem == "aurora":
         top = bytearray(pixels[1:1 + w * 4])
         # With nothing above it, a filtered first row stores differences from the pixel to the left.
         if pixels[0] in (1, 3, 4):

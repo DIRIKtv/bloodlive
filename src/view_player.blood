@@ -13,10 +13,9 @@ priv fn dock_button(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str,
     let near = if s.cfg.calm || s.py < s.h - 130.0 { 0.0 } else { bloodlive.fx.clamp(1.0 - std.f32.abs(s.px - center) / 110.0) }
     let size = v.spring(key, base + 14.0 * near * near, motion.SWIFT)
     let st = v.style(ui.Style {
-        corners: .Circle, border_w: 1.0
-        border: .Some(bloodlive.theme.ink(if on { 0x8B6BFF } else { bloodlive.theme.LINE }))
-        bg: .Some(if big { bloodlive.theme.ink(0xFFFFFF) } else if on { bloodlive.theme.ink(0x3A1FB8) } else { bloodlive.theme.tint(0x120A1C, 0.92) })
-        hover_bg: .Some(if big { bloodlive.theme.ink(0xE4DBFF) } else if on { bloodlive.theme.ink(0x4A2AE0) } else { bloodlive.theme.ink(0x2A1C40) })
+        corners: .Circle
+        bg: .Some(if big { bloodlive.theme.ink(bloodlive.theme.TEXT) } else if on { bloodlive.theme.ink(0x4A4B50) } else { bloodlive.theme.ink(bloodlive.theme.RAISED) })
+        hover_bg: .Some(if big { bloodlive.theme.ink(0xE1E2E5) } else if on { bloodlive.theme.ink(0x57585E) } else { bloodlive.theme.ink(bloodlive.theme.RAISED_OVER) })
     })
     v.row(key, ui.Box { w: bloodlive.theme.fixed(size), h: bloodlive.theme.fixed(size), align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(move msg)
@@ -45,10 +44,10 @@ priv fn volume(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
 priv fn menu(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     if s.menu == .None { return }
     v.col("menu", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 26.0, bottom: 104.0 } }) { mut v =>
-        let st = v.style(ui.Style { radius: 18.0, bg: .Some(bloodlive.theme.tint(0x100819, 0.99)), border_w: 1.0, border: .Some(bloodlive.theme.ink(0x4A3A68)), clip_children: true, pad: ui.Insets.all(8.0), fade_enter: true, enter_dy: 8.0, animate: true })
+        let st = v.style(ui.Style { radius: 18.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.CARD)), border_w: 1.0, border: .Some(bloodlive.theme.ink(bloodlive.theme.LINE)), clip_children: true, pad: ui.Insets.all(8.0), fade_enter: true, enter_dy: 8.0, animate: true })
         v.scroll("list", ui.Box { w: bloodlive.theme.fixed(250.0), h: .Hug, max_h: std.num.max(vp.h - 240.0, 120.0), style: st }) { mut v =>
             let title = match s.menu { .Audio => "Audio", .Subs => "Subtitles", _ => "Picture shape" }
-            v.row("h", ui.Box { h: bloodlive.theme.fixed(32.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => bloodlive.theme.say(mut v, "t", title, 13.0, bloodlive.theme.SEMIBOLD, bloodlive.theme.LILAC) }
+            v.row("h", ui.Box { h: bloodlive.theme.fixed(32.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => bloodlive.theme.say(mut v, "t", title, 13.0, bloodlive.theme.SEMIBOLD, bloodlive.theme.SOFT) }
             if s.menu == .Aspect {
                 for i in 0..4u64 { menu_row(mut v, i, bloodlive.ASPECTS[i], s.aspect == i, .Aspect(i)) }
                 return
@@ -80,7 +79,7 @@ priv fn menu_row(mut v: ui.View<bloodlive.Msg>, ix: u64, name: str, on: bool, mo
         v.describe_radio(on)
         bloodlive.theme.line(mut v, "t", name, 14.0, if on { bloodlive.theme.SEMIBOLD } else { bloodlive.theme.MEDIUM }, if on { 0xFFFFFF } else { bloodlive.theme.SOFT }, 176.0)
         v.space()
-        if on { bloodlive.icon.show(mut v, "i", .Check, 16.0, bloodlive.theme.ink(bloodlive.theme.LILAC)) }
+        if on { bloodlive.icon.show(mut v, "i", .Check, 16.0, bloodlive.theme.ink(bloodlive.theme.SOFT)) }
     }
 }
 
@@ -89,7 +88,7 @@ pub const PANEL_ROW: f32 = 60.0
 priv fn panel(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size, shown: f32) {
     if shown < 0.01 { return }
     v.row("panel", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(bloodlive.theme.tint(0x0B0514, 0.985)), clip_children: true })
+        let st = v.style(ui.Style { bg: .Some(bloodlive.theme.ink(bloodlive.theme.CARD)), clip_children: true })
         v.col("in", ui.Box { w: bloodlive.theme.fixed(PANEL_W * shown), h: .Fill, style: st }) { mut v =>
             v.on_click(.Nothing)
             v.row("h", ui.Box { w: bloodlive.theme.fixed(PANEL_W), h: bloodlive.theme.fixed(64.0), align: .Center, pad: ui.Insets { left: 20.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
@@ -106,14 +105,14 @@ priv fn panel(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size, sh
                     let ix = s.shown[i]
                     let c = s.lib.channels[ix]
                     let here = if s.current is .Some(k) { k == ix } else { false }
-                    let rs = v.style(ui.Style { radius: 13.0, bg: .Some(if here { bloodlive.theme.tint(bloodlive.theme.ACCENT, 0.5) } else { bloodlive.theme.tint(0xFFFFFF, 0.0) }), hover_bg: .Some(bloodlive.theme.tint(if here { bloodlive.theme.ACCENT } else { 0xFFFFFF }, if here { 0.6 } else { 0.08 })) })
+                    let rs = v.style(ui.Style { radius: 13.0, bg: .Some(if here { bloodlive.theme.ink(bloodlive.theme.RAISED) } else { bloodlive.theme.tint(0xFFFFFF, 0.0) }), hover_bg: .Some(if here { bloodlive.theme.ink(bloodlive.theme.RAISED_OVER) } else { bloodlive.theme.tint(0xFFFFFF, 0.05) }) })
                     v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(PANEL_ROW), gap: 12.0, align: .Center, style: rs, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                         v.on_click(.Play(ix))
                         v.describe_click_label("Watch ${c.name}")
-                        logo(s, mut v, "l", ix, 60.0, 42.0)
+                        logo(s, mut v, "l", ix, 60.0, 42.0, bloodlive.theme.ink(bloodlive.theme.WELL))
                         v.col("t", ui.Box { h: .Hug }) { mut v =>
                             bloodlive.theme.line(mut v, "n", c.name, 14.0, bloodlive.theme.SEMIBOLD, 0xFFFFFF, PANEL_W - 124.0)
-                            if s.playing_now(ix) is .Some(p) { bloodlive.theme.line(mut v, "p", p.title, 12.5, bloodlive.theme.REGULAR, if here { 0xDCD2FF } else { bloodlive.theme.MUTED }, PANEL_W - 124.0) }
+                            if s.playing_now(ix) is .Some(p) { bloodlive.theme.line(mut v, "p", p.title, 12.5, bloodlive.theme.REGULAR, if here { bloodlive.theme.SOFT } else { bloodlive.theme.MUTED }, PANEL_W - 124.0) }
                         }
                     }
                 }
@@ -140,15 +139,15 @@ pub fn player(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     if s.phase == .Opening || s.stalled {
         v.col("tune", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
             if s.phase == .Opening {
-                logo(s, mut v, "l", ix, 168.0, 104.0)
+                logo(s, mut v, "l", ix, 168.0, 104.0, bloodlive.theme.ink(bloodlive.theme.CARD))
                 bloodlive.theme.say(mut v, "n", bloodlive.theme.fit(mut v, if s.cfg.calm { c.name.clone() } else { bloodlive.fx.decrypted(c.name, age) }, 34.0, bloodlive.theme.BOLD, vp.w - 80.0), 34.0, bloodlive.theme.BOLD, 0xFFFFFF)
             }
-            bloodlive.fx.shiny(mut v, "w", if s.phase == .Opening { "Tuning in" } else { "Buffering" }, 16.0, bloodlive.theme.MEDIUM, 0x8B7FA6, if s.cfg.calm { 0.0 } else { s.t })
+            bloodlive.fx.shiny(mut v, "w", if s.phase == .Opening { "Tuning in" } else { "Buffering" }, 16.0, bloodlive.theme.MEDIUM, 0x85868C, if s.cfg.calm { 0.0 } else { s.t })
         }
     }
     if s.phase == .Failed {
         v.col("fail", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
-            bloodlive.icon.show(mut v, "i", .Alert, 40.0, bloodlive.theme.ink(0xFF8FA3))
+            bloodlive.icon.show(mut v, "i", .Alert, 40.0, bloodlive.theme.ink(0xFF8086))
             bloodlive.theme.say(mut v, "n", bloodlive.theme.fit(mut v, c.name, 28.0, bloodlive.theme.BOLD, vp.w - 80.0), 28.0, bloodlive.theme.BOLD, 0xFFFFFF)
             bloodlive.theme.say(mut v, "w", s.why, 15.5, bloodlive.theme.REGULAR, bloodlive.theme.SOFT)
             v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 } }) { mut v =>
@@ -170,13 +169,13 @@ pub fn player(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                     bloodlive.theme.line(mut v, "n", c.name, 21.0, bloodlive.theme.SEMIBOLD, 0xFFFFFF, vp.w - 240.0)
                     if s.playing_now(ix) is .Some(p) {
                         let after = if s.next_up(ix) is .Some(n) { ". Next: ${n.title}" } else { "" }
-                        bloodlive.theme.line(mut v, "p", "${p.title}, ${s.clock(p.start)} to ${s.clock(p.stop)}$after", 14.5, bloodlive.theme.REGULAR, 0xDDD6EA, vp.w - 240.0)
+                        bloodlive.theme.line(mut v, "p", "${p.title}, ${s.clock(p.start)} to ${s.clock(p.stop)}$after", 14.5, bloodlive.theme.REGULAR, bloodlive.theme.SOFT, vp.w - 240.0)
                     } else {
-                        bloodlive.theme.line(mut v, "p", s.lib.groups[c.group].name, 14.5, bloodlive.theme.REGULAR, 0xDDD6EA, vp.w - 240.0)
+                        bloodlive.theme.line(mut v, "p", s.lib.groups[c.group].name, 14.5, bloodlive.theme.REGULAR, bloodlive.theme.SOFT, vp.w - 240.0)
                     }
                 }
                 v.space()
-                if !s.quality.is_empty() && !s.panel { bloodlive.theme.say(mut v, "q", s.quality, 13.5, bloodlive.theme.MEDIUM, 0xDDD6EA) }
+                if !s.quality.is_empty() && !s.panel { bloodlive.theme.say(mut v, "q", s.quality, 13.5, bloodlive.theme.MEDIUM, bloodlive.theme.SOFT) }
             }
             v.rect("fade1", ui.Box { h: bloodlive.theme.fixed(70.0), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade, to: none, vertical: true }) }) })
             v.space()
@@ -217,7 +216,7 @@ pub fn player(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
 pub fn mini(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, ix: u64) {
     let c = s.lib.channels[ix]
     v.col("mini", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(22.0) }) { mut v =>
-        let st = v.style(ui.Style { radius: 18.0, bg: .Some(bloodlive.theme.ink(0x0B0514)), border_w: 1.0, border: .Some(bloodlive.theme.ink(0x5B4A7E)), clip_children: true, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: 24.0, animate: true })
+        let st = v.style(ui.Style { radius: 18.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.CARD)), border_w: 1.0, border: .Some(bloodlive.theme.ink(bloodlive.theme.LINE)), clip_children: true, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: 24.0, animate: true })
         v.col("box", ui.Box { w: bloodlive.theme.fixed(MINI_W), h: .Hug, style: st }) { mut v =>
             let clear = ui.Style { bg: .Some(bloodlive.theme.ink(0x000000)), hover_bg: .Some(bloodlive.theme.ink(0x000000)) }
             v.stack("pic", ui.Box { w: .Fill, h: bloodlive.theme.fixed(MINI_H), style: v.style(clear) }) { mut v =>
@@ -225,8 +224,8 @@ pub fn mini(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, ix: u64) {
                 v.describe_click_label("Back to the player")
                 if s.phase == .Playing { v.image("p", ui.Size { w: MINI_W, h: MINI_H }, s.video) } else {
                     v.col("w", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        if s.phase == .Failed { bloodlive.theme.say(mut v, "t", "Not answering", 14.0, bloodlive.theme.MEDIUM, 0xFFB3C0) }
-                        else { bloodlive.fx.shiny(mut v, "t", "Tuning in", 14.0, bloodlive.theme.MEDIUM, 0x8B7FA6, if s.cfg.calm { 0.0 } else { s.t }) }
+                        if s.phase == .Failed { bloodlive.theme.say(mut v, "t", "Not answering", 14.0, bloodlive.theme.MEDIUM, 0xFFB4B8) }
+                        else { bloodlive.fx.shiny(mut v, "t", "Tuning in", 14.0, bloodlive.theme.MEDIUM, 0x85868C, if s.cfg.calm { 0.0 } else { s.t }) }
                     }
                 }
             }
