@@ -343,6 +343,10 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if entering || waiting || s.sparks.len() > 0 || s.toast_until > s.t - 0.1 || (s.full && s.t - s.stirred < 3.2) { w.invalidate() }
 
         let busy = entering || waiting || s.sparks.len() > 0 || s.phase == .Playing || w.wants_frame()
+        // With nobody at the controls only slow, decorative movement is left, and thirty frames a
+        // second are enough for it.
+        let resting = !entering && !waiting && s.sparks.is_empty() && s.phase != .Playing && s.t - s.stirred > 1.5
+        if resting && !shot { std.time.sleep(std.time.millis(28)) }
         for i in 0..16u64 { ev[i].kind = 0 }
         // The built-in offscreen mode types a test script, so pictures do not listen to it.
         open = if shot {
@@ -362,7 +366,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             tick < frames
         } else {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
-            sh.poll_inputs_with(if busy { 2 } else { 12 }, mut into, mut w, mut s, text, bloodlive.view.draw, bloodlive.on)
+            sh.poll_inputs_with(if !busy { 12 } else if resting { 0 } else { 2 }, mut into, mut w, mut s, text, bloodlive.view.draw, bloodlive.on)
         }
         if !open { break }
         // Pages are laid out from the window's size, so a new size needs a new build.
