@@ -159,9 +159,10 @@ priv fn layer(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, w: f3
 }
 
 pub fn sheet(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
     match s.sheet {
         .None => {}
-        .Show { ix, at } => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, 620.0), { _ => .CloseSheet }) { mut v => show_sheet(s, mut v, ix, at, std.num.min(vp.w - 48.0, 620.0)) }
+        .Show { ix, at } => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, if sk.sharp { 780.0 } else { 700.0 }), { _ => .CloseSheet }) { mut v => show_sheet(s, mut v, ix, at, std.num.min(vp.w - 48.0, if sk.sharp { 780.0 } else { 700.0 })) }
         .Film(i) => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, 800.0), { _ => .CloseSheet }) { mut v => title_sheet(s, mut v, s.films.titles[i], i, false, std.num.min(vp.w - 48.0, 800.0), vp.h) }
         .Series(i) => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, 800.0), { _ => .CloseSheet }) { mut v => title_sheet(s, mut v, s.shows.titles[i], i, true, std.num.min(vp.w - 48.0, 800.0), vp.h) }
     }
@@ -305,7 +306,7 @@ pub fn news(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     layer(s, mut v, "news", w, { _ => .Notes }) { mut v =>
         v.col("in", ui.Box { h: .Hug, gap: 14.0, pad: ui.Insets.all(28.0) }) { mut v =>
             bloodlive.theme.say(mut v, "t", "BloodLive ${r.version}", 24.0, bloodlive.theme.SEMIBOLD, sk.text)
-            v.scroll("notes", ui.Box { h: bloodlive.theme.fixed(std.num.min(vp.h * 0.5, 360.0)), gap: 8.0 }) { mut v =>
+            v.scroll("notes", ui.Box { h: .Hug, max_h: std.num.min(vp.h * 0.5, 360.0), gap: 8.0 }) { mut v =>
                 let lines = bloodlive.update.plain_notes(r.notes)
                 for i in 0..lines.len() { v.col_ix(i, ui.Box { w: bloodlive.theme.fixed(w - 70.0), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", lines[i], 14.0, bloodlive.theme.REGULAR, sk.soft) } }
             }

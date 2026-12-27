@@ -64,7 +64,9 @@ pub fn shrink(at: Vec<i64>) -> Option<Desk> needs { Sys } {
         put32(mut r, 4, signed(at[1]).to_u32())
         put32(mut r, 8, signed(at[0] + at[2]).to_u32())
         put32(mut r, 12, signed(at[1] + at[3]).to_u32())
-        if Sys.u4(find(user, "MonitorFromRect"), addr(mut r), 0, 0, 0) != 0 && at[2] > 100 && at[3] > 60 { x = at[0]; y = at[1]; wide = at[2]; tall = at[3] }
+        let there = Sys.u4(find(user, "MonitorFromRect"), addr(mut r), 0, 0, 0) != 0
+        hold(r)
+        if there && at[2] > 100 && at[3] > 60 { x = at[0]; y = at[1]; wide = at[2]; tall = at[3] }
     }
     // Above everything, and tell Windows the frame changed.
     let _ = Sys.u7(find(user, "SetWindowPos"), w, 0xFFFF_FFFF_FFFF_FFFF, signed(x), signed(y), signed(wide), signed(tall), 0x0020)
@@ -89,6 +91,7 @@ pub fn grow(d: Desk) needs { Sys } {
     let _ = Sys.u7(find(user, "SetWindowPos"), w, 0xFFFF_FFFF_FFFF_FFFE, 0, 0, 0, 0, 0x0023)
     let place = d.place.clone()
     let _ = Sys.i2(find(user, "SetWindowPlacement"), w, addr(mut place))
+    hold(place)
 }
 
 /// Lets the pointer that is pressed now carry the window, as a title bar would.
@@ -113,7 +116,9 @@ pub fn free_space(dir: str) -> u64 needs { Sys, std.sys.Process } {
         let f = find(open("kernel32.dll"), "GetDiskFreeSpaceExW")
         let path = wide(dir)
         let out: Vec<u8> = Vec.filled<u8>(8, 0u8)
-        if f != 0 && Sys.u4(f, addr(mut path), addr(mut out), 0, 0) & 0xFFFF_FFFF != 0 { return get(out, 0) }
+        let ok = f != 0 && Sys.u4(f, addr(mut path), addr(mut out), 0, 0) & 0xFFFF_FFFF != 0
+        hold(path)
+        if ok { return get(out, 0) }
         return 0xFFFF_FFFF_FFFF
     }
     // The fourth column of the second line, in kilobytes.
@@ -143,7 +148,10 @@ pub fn pick_folder(title: str) -> str needs { Sys, std.sys.Process } {
             let class: Vec<u8> = [0x9C, 0x5A, 0x1C, 0xDC, 0x8A, 0xE8, 0xDE, 0x4D, 0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7]
             let face: Vec<u8> = [0x88, 0x72, 0x7C, 0xD5, 0xAD, 0xD4, 0x68, 0x47, 0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60]
             let out: Vec<u8> = Vec.filled<u8>(8, 0u8)
-            if Sys.u7(make, addr(mut class), 0, 1, addr(mut face), addr(mut out), 0, 0) & 0x8000_0000 != 0 { return "" }
+            let refused = Sys.u7(make, addr(mut class), 0, 1, addr(mut face), addr(mut out), 0, 0) & 0x8000_0000 != 0
+            hold(class)
+            hold(face)
+            if refused { return "" }
             let dialog = get(out, 0)
             let name = wide(title)
             // Folders only, and only ones with a path.
@@ -259,6 +267,7 @@ pub fn print(text: str) needs { Sys, std.sys.Stdio } {
     let wrote: Vec<u8> = Vec.filled<u8>(8, 0u8)
     let _ = Sys.u7(find(k, "WriteFile"), handle, addr(mut bytes), bytes.len(), addr(mut wrote), 0, 0, 0)
     hold(bytes)
+    hold(wrote)
 }
 
 /// Starts a fresh copy of the app that lives on after this one.

@@ -15,7 +15,7 @@ pub fn main() -> u8 {
 }
 
 /// Puts the app in the state a picture asks for once the channels are in: `--page` takes a page
-/// name, `player`, `mini`, `panel` or `search`. The screenshots are made this way.
+/// name or one of the words below. The screenshots are made this way.
 priv fn pose(mut s: State, name: str) {
     match name {
         "live" => s.go(.Live)
@@ -27,6 +27,42 @@ priv fn pose(mut s: State, name: str) {
         "silk" => s.cfg.backdrop = 1
         "aurora" => s.cfg.backdrop = 2
         "blood" => s.cfg.theme = 1
+        "demand" => { s.go(.Demand); s.fill_posters() }
+        "film" => { s.go(.Demand); s.fill_posters(); if s.films.titles.len() > 8 { s.act(.Open(.Film(8))) } }
+        "series" => { s.go(.Demand); s.series = true; s.fill_posters(); if s.shows.titles.len() > 0 { s.act(.Open(.Series(0))) } }
+        "hiding" => { s.go(.Live); s.act(.HideCat { kind: 0, g: 1 }); s.act(.EditCats) }
+        "health" => {
+            if s.recents.len() > 0 { let ix = s.recents[0]; s.tune(ix) }
+            s.full = false
+            for i in 0..3u64 { if i < s.lib.channels.len() { let c = s.lib.channels[i * 3]; s.health.opened(c.url, c.name, s.now); s.health.stalled(c.url, c.name, s.now); if i == 0 { s.health.failed(c.url, c.name, s.now) } } }
+            s.go(.Health)
+        }
+        "tapes" => {
+            for i in 0..2u64 {
+                if i < s.guided.len() { if s.lanes[s.guided[i]] is .Some(lane) { for at in 0..s.guide.lanes[lane].len() { if s.guide.lanes[lane][at].start > s.now { let ix = s.guided[i]; s.act(.Book { ix, at }); break } } } }
+            }
+            if s.recents.len() > 0 {
+                let c = s.lib.channels[s.recents[0]]
+                s.recs.push(Rec { key: "", url: c.url.clone(), channel: c.name.clone(), title: "Morning Edition", started: s.now - 1925, stop: s.now + 1700, bytes: 1_240_000_000 })
+            }
+            s.todo.push(.Job(.Shelf { dir: s.cfg.record_dir.clone() }))
+            s.toast_until = 0.0
+            s.go(.Tapes)
+        }
+        "show" => {
+            s.go(.Guide)
+            if s.guided.len() > 1 { let ix = s.guided[1]; if s.lanes[ix] is .Some(lane) { if bloodlive.epg.on_at(s.guide.lanes[lane], s.now) is .Some(at) { s.act(.Open(.Show { ix, at })) } } }
+        }
+        "look" | "playback" | "subtitles" | "recording" | "app" => { s.tab = match name { "look" => 1, "playback" => 2, "subtitles" => 3, "recording" => 4, _ => 5 }; s.go(.Settings) }
+        "news" => { s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "### Added\n- One thing\n- Another thing", file: "", url: "", sums: "" }); s.notes = true }
+        "update" => s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "", file: "", url: "", sums: "" })
+        "limit" => { s.ask = .Some(Ask { title: "Your provider's limit is reached", body: "This login allows 2 streams at a time, and 2 are in use here or on another device. Opening one more may cut one of them off.", yes: "Open anyway" }) }
+        "multi" | "stats" | "small" => {
+            if s.recents.len() > 0 { let ix = s.recents[0]; s.tune(ix) }
+            if name == "multi" { for i in 1..4u64 { if i < s.recents.len() { let ix = s.recents[i]; s.sure = true; s.act(.Tile(ix)); s.sure = false } } }
+            if name == "stats" { s.stats = true }
+            if name == "small" { s.float = true }
+        }
         "failed" => if s.lib.channels.len() > 0 { s.tune(s.lib.channels.len() - 1) }
         "search" => { s.finding = true; s.query = "ni"; s.search() }
         "player" | "mini" | "panel" | "menu" => {
@@ -37,6 +73,17 @@ priv fn pose(mut s: State, name: str) {
         }
         _ => {}
     }
+}
+
+/// One line a second about what plays, for finding out what went wrong: `bloodlive --trace 2> log.txt`.
+/// Addresses stay out of it, since they carry logins.
+priv fn trace(s: State, r: Reel) needs { std.sys.Stdio } {
+    let whole: fn(f64) -> i64 = { x => (x * 10.0).to_i64() }
+    let tiles: str = ""
+    for sc in r.screens { tiles.push(" ${sc.p.phase}/${sc.p.video_h}") }
+    let recs: str = ""
+    for x in s.recs { recs.push(" ${x.bytes / 1000}KB${if x.inline { "-inline" } else { "" }}") }
+    std.sys.Stdio.eprintln("t=${whole(s.t)} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating}")
 }
 
 /// Puts a theme's typeface in the slots the pages write with.
@@ -403,6 +450,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
     let shot = has_flag("--headless-render")
     let r = Reel { sky: Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8), start: std.perf.now_ns(), shot, exe: exe.clone() }
     let releases = flag("--releases") ?? ""
+    let tracing = has_flag("--trace")
     let upkeep = Upkeep { shared: tally(s) }
     s.ask_account()
     let parked: u64 = 0
@@ -417,7 +465,13 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         // time, with real pauses so the workers keep up.
         if shot {
             std.time.sleep(std.time.millis(6))
-            if !posed && !s.loading { posed = true; pose(mut s, asked); w.invalidate() }
+            if !posed && !s.loading {
+                // Some pages are about lists that come in after the channels.
+                let films = asked == "demand" || asked == "film" || asked == "series"
+                if films { s.want_titles() }
+                let late = (films && (s.vod_at[0] == 1 || s.vod_at[1] == 1)) || s.guide_loading
+                if !late || tick > 1500 { posed = true; pose(mut s, asked); w.invalidate() } else { frames += 1 }
+            }
             // A stream takes real time to open.
             if s.phase == .Opening && frames < 3000 { frames += 1 }
         }
@@ -561,6 +615,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if now / 30 != minute { minute = now / 30; w.invalidate() }
         if s.t - upkeep.second > 1.0 {
             upkeep.second = s.t
+            if tracing { trace(s, r) }
             s.keep_time()
             if s.recs.len() > 0 { w.invalidate() }
             let awake = (s.recs.len() > 0 || (s.on_air() && s.phase == .Playing && !s.paused), s.on_air() && s.phase == .Playing && !s.paused)
@@ -637,10 +692,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 s.py = e.b.to_f32() / 16.0
                 s.stirred = s.t
                 w.invalidate()
-                // The picture under the pointer is the one that is heard, away from the controls.
-                if s.full && s.tiles.len() > 0 && !s.panel && s.menu == .None && s.py > 80.0 && s.py < s.h - 130.0 {
-                    for k in 0..=s.tiles.len() { let b = tile_rect(s.tiles.len() + 1, k, s.w, s.h); if s.px >= b.x && s.px < b.x + b.w && s.py >= b.y && s.py < b.y + b.h && s.ear != k { s.listen_to(k) } }
-                }
+                s.point()
                 if e.kind == ui.engine.EV_DOWN && !s.cfg.calm { s.sparks.push(bloodlive.fx.Spark { x: s.px, y: s.py, born: s.t }) }
             }
             if e.kind == ui.engine.EV_KEY { s.stirred = s.t }

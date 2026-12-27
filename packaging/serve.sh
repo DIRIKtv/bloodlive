@@ -4,11 +4,7 @@ py=$(command -v python3 || command -v python)
 if command -v ffmpeg > /dev/null; then
     ffmpeg -v error -y -f lavfi -i "gradients=s=1280x720:r=25:d=60:c0=0x5227ff:c1=0xff5c7a:c2=0xffb27a:n=3:speed=0.02" -c:v mpeg2video -q:v 4 .demo/www/clip.ts
 fi
-# Every page connects at once, and Windows refuses what does not fit in the server's usual queue of five.
-(cd .demo/www && exec "$py" -c "
-import http.server as h
-h.ThreadingHTTPServer.request_queue_size = 128
-h.ThreadingHTTPServer(('127.0.0.1', 8777), h.SimpleHTTPRequestHandler).serve_forever()") > /dev/null 2>&1 &
+"$py" tools/serve.py > /dev/null 2>&1 &
 server=$!
 trap 'kill $server 2> /dev/null || true' EXIT
 "$py" -c "

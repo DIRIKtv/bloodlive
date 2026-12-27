@@ -238,7 +238,7 @@ priv fn timeline(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
     let sk = s.skin()
     let (a, b) = s.span()
     let long = std.num.max(b - a, 0.001)
-    let at = if s.scrub >= 0.0 { s.scrub } else { bloodlive.fx.clamp(((s.reach.pos - a) / long).to_f32()) }
+    let at = if s.scrub >= 0.0 { s.scrub } else if s.current.is_some() && s.behind() == 0.0 { 1.0 } else { bloodlive.fx.clamp(((s.reach.pos - a) / long).to_f32()) }
     let live = s.current.is_some()
     let behind = if live { std.num.max(s.behind(), if s.scrub >= 0.0 { long * (1.0 - s.scrub.to_f64()) } else { 0.0 }) } else { 0.0 }
     v.row("time", ui.Box { h: bloodlive.theme.fixed(TIME_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>

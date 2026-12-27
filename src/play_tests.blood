@@ -1,0 +1,186 @@
+namespace bloodlive
+
+/// Two channels with a guide, seen at 10:00 on some day, `start` being 09:00.
+priv fn evening() -> State {
+    let s = State { cfg: bloodlive.store.Config {}, sky: ui.ImageId.none(), video: ui.ImageId.none() }
+    s.w = 1280.0
+    s.h = 800.0
+    s.now = 1_766_829_600
+    s.has_player = true
+    s.cfg.record_dir = "tapes"
+    s.take_library(bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1 tvg-id=\"one\" group-title=\"News\",Evening News\nhttp://tv.example/1\n#EXTINF:-1 group-title=\"News\",News One\nhttp://tv.example/2\n#EXTINF:-1 group-title=\"Kids\",Tiny Orbit\nhttp://tv.example/3\n"))
+    let g = bloodlive.epg.Guide {}
+    g.index.insert("one", 0)
+    let day: Vec<bloodlive.epg.Programme> = []
+    for i in 0..6u64 {
+        let at = s.now - 3600 + i.to_i64() * 3600
+        day.push(bloodlive.epg.Programme { start: at, stop: at + 3600, title: if i % 2 == 0 { "Harbor Lights" } else { "The Weather" }, about: if i == 3 { "A storm over the lighthouse." } else { "" } })
+    }
+    g.lanes.push(move day)
+    s.take_guide(move g)
+    s
+}
+
+test "going back keeps to what was kept" {
+    let s = evening()
+    s.current = .Some(0)
+    s.phase = .Playing
+    s.cfg.rewind = 30
+    s.heed(bloodlive.player.Reach { pos: 100.0, from: 60.0, to: 106.0 })
+    assert s.lag == 6.0 && s.behind() == 0.0 && s.can_seek()
+    s.act(.Replay(false))
+    assert s.reach.pos == 85.0 && s.behind() == 15.0
+    s.act(.Jump(-600))
+    assert s.reach.pos == 60.0
+    s.act(.GoLive)
+    assert s.behind() == 0.0
+    s.cfg.rewind = 0
+    assert !s.can_seek()
+}
+
+test "a slow replay ends where it began" {
+    let s = evening()
+    s.current = .Some(0)
+    s.phase = .Playing
+    s.cfg.rewind = 30
+    s.heed(bloodlive.player.Reach { pos: 100.0, from: 60.0, to: 106.0 })
+    s.act(.Replay(true))
+    assert SPEEDS[s.speed] == "0.5"
+    // The player still reports the old place for a moment.
+    s.heed(bloodlive.player.Reach { pos: 100.2, from: 60.0, to: 106.0 })
+    assert SPEEDS[s.speed] == "0.5"
+    s.heed(bloodlive.player.Reach { pos: 86.0, from: 60.0, to: 107.0 })
+    s.heed(bloodlive.player.Reach { pos: 100.1, from: 60.0, to: 135.0 })
+    assert s.speed == SPEED_1
+}
+
+test "a stream past the provider's limit is asked about first" {
+    let s = evening()
+    s.account = .Some(bloodlive.xtream.Status { most: 1 })
+    s.current = .Some(0)
+    s.phase = .Playing
+    s.act(.Tile(1))
+    assert s.tiles.is_empty() && s.ask.is_some()
+    let _ = on(mut s, .Yes, ui.Cmds.new())
+    assert s.tiles.len() == 1 && s.ask.is_none()
+    s.act(.Tile(1))
+    s.cfg.guard = false
+    s.act(.Tile(2))
+    assert s.tiles.len() == 1 && s.tiles[0].ix == 2
+}
+
+test "with one stream allowed the picture on the screen is what gets recorded" {
+    let s = evening()
+    s.account = .Some(bloodlive.xtream.Status { most: 1 })
+    s.current = .Some(0)
+    s.phase = .Playing
+    s.record_now()
+    assert s.recs.len() == 1 && s.recs[0].inline
+    assert !s.may_leave(.Play(1)) && s.ask.is_some()
+    s.record_now()
+    assert s.recs.is_empty()
+}
+
+test "the picture under the pointer is the one that is heard" {
+    let s = evening()
+    s.current = .Some(0)
+    s.full = true
+    s.act(.Tile(1))
+    s.act(.Tile(2))
+    let b = tile_rect(3, 2, s.w, s.h)
+    s.px = b.x + 20.0
+    s.py = b.y + 60.0
+    s.point()
+    assert s.ear == 2
+    // Down among the controls it stays as it was.
+    s.px = 100.0
+    s.py = 790.0
+    s.point()
+    assert s.ear == 2
+    s.act(.DropTile(0))
+    assert s.ear == 1
+    s.act(.DropTile(0))
+    assert s.ear == 0 && s.tiles.is_empty()
+}
+
+test "pictures side by side never overlap or leave the window" {
+    for n in 1..5u64 {
+        for a in 0..n {
+            let r = tile_rect(n, a, 1281.0, 723.0)
+            assert r.x >= 0.0 && r.y >= 0.0 && r.right() <= 1281.0 && r.bottom() <= 723.0 && r.w > 300.0 && r.h > 300.0
+            for b in 0..a {
+                let q = tile_rect(n, b, 1281.0, 723.0)
+                assert r.x >= q.right() || q.x >= r.right() || r.y >= q.bottom() || q.y >= r.bottom()
+            }
+        }
+    }
+}
+
+test "a booking is made, recorded and cleared away" {
+    let s = evening()
+    s.book(0, 2)
+    assert s.cfg.bookings.len() == 1 && s.booked(0, 2).is_some()
+    s.keep_time()
+    assert s.recs.is_empty()
+    s.now += 3600
+    s.keep_time()
+    assert s.recs.len() == 1 && s.recs[0].title == "Harbor Lights" && !s.recs[0].inline
+    s.keep_time()
+    assert s.recs.len() == 1
+    s.now += 3600 + 3600
+    s.keep_time()
+    assert s.recs.is_empty() && s.cfg.bookings.is_empty()
+}
+
+test "every showing of a series is booked, and one can be left out" {
+    let s = evening()
+    s.every(0, 2)
+    assert s.cfg.rules.len() == 1
+    let n = s.cfg.bookings.len()
+    assert n >= 2
+    s.unbook(1)
+    assert s.cfg.bookings.len() == n - 1
+    s.every(0, 2)
+    assert s.cfg.rules.is_empty() && s.cfg.bookings.is_empty()
+}
+
+test "search looks through the guide as well" {
+    let s = evening()
+    s.query = "weather"
+    s.search()
+    assert s.hits.len() >= 1
+    for h in s.hits { match h { .Show { ix, at: _ } => assert ix == 0, _ => assert false } }
+}
+
+test "the command line finds the channel that fits best" {
+    let s = evening()
+    assert best(s.lib, "news one") == .Some(1)
+    assert best(s.lib, "news") == .Some(1)
+    assert best(s.lib, "orbit") == .Some(2)
+    assert best(s.lib, "golf").is_none() && best(s.lib, " ").is_none()
+}
+
+test "the glow gives the picture only the room it fills" {
+    let s = evening()
+    s.current = .Some(0)
+    s.full = true
+    s.cfg.ambient = true
+    s.video_w = 1920
+    s.video_h = 1080
+    let r = s.picture(1280.0, 800.0)
+    assert r.w == 1280.0 && r.h == 720.0 && r.y == 40.0
+    s.cfg.ambient = false
+    assert s.picture(1280.0, 800.0).h == 800.0
+}
+
+test "a hidden category leaves the lists and comes back" {
+    let s = evening()
+    let g = s.lib.channels[0].group
+    s.act(.HideCat { kind: 0, g })
+    assert s.shown.len() == 1 && s.guided.is_empty() && s.top.len() == 1 && s.is_hidden(0)
+    s.query = "news"
+    s.search()
+    for h in s.hits { match h { .Channel(ix) => assert !s.is_hidden(ix), _ => {} } }
+    s.act(.HideCat { kind: 0, g })
+    assert s.shown.len() == 3 && !s.is_hidden(0) && s.guided.len() == 1
+}

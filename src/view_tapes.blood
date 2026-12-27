@@ -91,7 +91,7 @@ pub fn tapes(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                     for i in 0..std.num.min(s.tapes.len(), 200) {
                         let t = s.tapes[i]
                         let busy = false
-                        for r in s.recs { if t.path.starts_with(r.base) { busy = true } }
+                        for r in s.recs { if !r.base.is_empty() && t.path.starts_with(r.base) { busy = true } }
                         let left = if s.seen.find("file", 0, t.path) is .Some(k) { if s.seen.list[k].done { ", watched" } else { ", ${s.seen.list[k].pos * 100 / std.num.max(s.seen.list[k].length, 1)}% watched" } } else { "" }
                         item(s, mut v, i, if busy { .Rec } else { .Film }, if busy { sk.live } else { sk.muted }, t.name, "${s.day(t.at)} ${s.clock(t.at)}, ${bloodlive.size_text(t.bytes)}$left", w, 210.0) { mut v =>
                             if s.erasing == t.path {
@@ -130,7 +130,7 @@ pub fn stream_facts(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
         ("Decoded by", if s.decoder.is_empty() || s.decoder == "no" { "Processor" } else { "Graphics card (${s.decoder.replace("-copy", "")})" })
         ("Arriving", if n == 0 { "Nothing yet" } else { rate_text(sum / n.to_f32()) })
         ("Ready ahead", "${std.num.max(last.buffer, 0.0).to_u64()} s")
-        ("Dropped pictures", "${lost.to_u64()} in the last 90 s")
+        ("Dropped", "${lost.to_u64()} in the last 90 s")
     ]
     for i in 0..6u64 {
         v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(22.0), align: .Center }) { mut v =>
@@ -173,12 +173,12 @@ pub fn health(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
             }
             let half = std.f32.floor((w - GAP) / 2.0)
             v.row("cards", ui.Box { h: .Hug, gap: GAP }) { mut v =>
-                v.col("now", ui.Box { w: bloodlive.theme.fixed(half), h: bloodlive.theme.fixed(304.0), gap: 7.0, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1))), pad: ui.Insets.all(24.0) }) { mut v =>
+                v.col("now", ui.Box { w: bloodlive.theme.fixed(half), h: bloodlive.theme.fixed(322.0), gap: 7.0, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1))), pad: ui.Insets.all(24.0) }) { mut v =>
                     bloodlive.theme.line(mut v, "h", if s.on_air() { air(s).0 } else { "Nothing is playing" }, 17.0, bloodlive.theme.SEMIBOLD, sk.text, half - 48.0)
                     v.rect("g", ui.Box { w: bloodlive.theme.fixed(1.0), h: bloodlive.theme.fixed(4.0) })
                     if s.on_air() { stream_facts(s, mut v, half - 48.0) } else { bloodlive.theme.say(mut v, "t", "Watch a channel and its numbers show here.", 14.0, bloodlive.theme.REGULAR, sk.muted) }
                 }
-                v.col("acc", ui.Box { w: bloodlive.theme.fixed(half), h: bloodlive.theme.fixed(304.0), gap: 10.0, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 2))), pad: ui.Insets.all(24.0) }) { mut v => account(s, mut v, half - 48.0) }
+                v.col("acc", ui.Box { w: bloodlive.theme.fixed(half), h: bloodlive.theme.fixed(322.0), gap: 10.0, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 2))), pad: ui.Insets.all(24.0) }) { mut v => account(s, mut v, half - 48.0) }
             }
             heading(sk, mut v, "ht", "Channels that gave trouble")
             let list = s.health.worst()
@@ -190,8 +190,8 @@ pub fn health(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                 for i in 0..std.num.min(list.len(), 30) {
                     let t = s.health.list[list[i]]
                     let wait = if t.starts > 0 { let ms = t.waited / t.starts; ", ${ms / 1000}.${ms / 100 % 10} s to start" } else { "" }
-                    let times: fn(u64) -> str = { n => if n == 1 { "once" } else { "$n times" } }
-                    item(s, mut v, i, .Pulse, if t.fails * 2 > t.opens { sk.live } else { sk.muted }, t.name, "Opened ${times(t.opens)}, failed ${times(t.fails)}, stopped to buffer ${times(t.stalls)}$wait", w, 110.0) { mut v =>
+                    let times: fn(str, u64) -> str = { what, n => if n == 0 { "" } else if n == 1 { ", $what once" } else { ", $what $n times" } }
+                    item(s, mut v, i, .Pulse, if t.fails * 2 > t.opens { sk.live } else { sk.muted }, t.name, "Opened ${if t.opens == 1 { "once" } else { "${t.opens} times" }}${times("failed", t.fails)}${times("stopped to buffer", t.stalls)}$wait", w, 110.0) { mut v =>
                         if s.by_url.lookup(t.url) is .Some(ix) { button(sk, mut v, "w", .None, "Watch", .Quiet, .Play(ix)) }
                     }
                 }

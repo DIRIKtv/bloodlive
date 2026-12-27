@@ -332,12 +332,9 @@ priv fn keys(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
         v.key(.PageUp, none, .Step(-1))
         v.key(.PageDown, none, .Step(1))
         if s.current.is_some() { v.key(letter('r'), none, .Record) }
-        // Going back in time needs something to go back to; without it the arrows change channels.
-        if s.can_seek() {
-            v.key(letter('b'), none, .Replay(false))
-            v.key(letter('n'), none, .Replay(true))
-            v.key(letter('g'), none, .GoLive)
-        }
+        v.key(letter('b'), none, .Replay(false))
+        v.key(letter('n'), none, .Replay(true))
+        v.key(letter('g'), none, .GoLive)
     }
     if s.full {
         v.key(letter('f'), none, .Fullscreen)
@@ -345,8 +342,10 @@ priv fn keys(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
         v.key(letter('l'), none, .Panel)
         v.key(.Up, none, .Louder(5))
         v.key(.Down, none, .Louder(-5))
-        v.key(.Left, none, if s.can_seek() || s.clip.is_some() { .Jump(0 - bloodlive.JUMP) } else { .Step(-1) })
-        v.key(.Right, none, if s.can_seek() || s.clip.is_some() { .Jump(bloodlive.JUMP) } else { .Step(1) })
+        // With rewinding switched off there is nothing to go back to, so the arrows change channels.
+        let fixed = s.cfg.rewind == 0 && s.clip.is_none()
+        v.key(.Left, none, if fixed { .Step(-1) } else { .Jump(0 - bloodlive.JUMP) })
+        v.key(.Right, none, if fixed { .Step(1) } else { .Jump(bloodlive.JUMP) })
         v.key(letter('w'), none, .Float)
         v.key(letter('v'), none, .Wall)
         v.key(letter('i'), none, .Stats)

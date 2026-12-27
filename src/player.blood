@@ -65,6 +65,12 @@ pub struct Player {
     pub rate: f64 = 0.0
     pub drops: f64 = 0.0
     pub reach: Reach = Reach {}
+    /// Channels restart their clock now and then, often around adverts. Times from `leap_at` on lie
+    /// `leap` seconds ahead of the clock that `reach` keeps, and `leap_from` before that one.
+    priv leap_at: f64 = 0.0
+    priv leap: f64 = 0.0
+    priv leap_from: f64 = 0.0
+    priv newest: f64 = 0.0
     /// Bytes of live TV kept on disk since the channel was opened.
     pub kept: u64 = 0
     pub tracks: Vec<Track> = []
@@ -235,6 +241,10 @@ priv fn Player.load(mut p: Player) needs { bloodlive.native.Sys } {
     p.codec = ""
     p.sound = ""
     p.reach = Reach {}
+    p.leap_at = 0.0
+    p.leap = 0.0
+    p.leap_from = 0.0
+    p.newest = 0.0
     p.kept = 0
     p.tracks.clear()
     p.phase = .Opening
@@ -273,7 +283,7 @@ pub fn Player.stop(mut p: Player) needs { bloodlive.native.Sys } {
 /// Goes to `at` seconds on the stream's clock, kept inside what can be reached.
 pub fn Player.seek(mut p: Player, at: f64) needs { bloodlive.native.Sys } {
     let to = if p.reach.to > p.reach.from { std.num.clamp(at, p.reach.from, p.reach.to) } else if at > 0.0 { at } else { 0.0 }
-    let _ = p.command("seek ${seconds((to * 1000.0).to_i64())} absolute")
+    let _ = p.command("seek ${seconds((p.raw(to) * 1000.0).to_i64())} absolute")
     p.reach.pos = to
 }
 
@@ -384,9 +394,26 @@ priv fn num(x: std.json.Value, key: str) -> f64 {
     if f.as_f64() is .Some(n) { n } else { (f.as_i64() ?? 0).to_f64() }
 }
 
+/// Takes note when the newest second lies more than a minute past the one before it: no stream
+/// brings that much at once, so its clock was set again.
+fn Player.notice(mut p: Player, newest: f64) {
+    if p.newest > 0.0 && newest - p.newest > 60.0 {
+        p.leap_from = p.leap
+        p.leap_at = newest - 30.0
+        p.leap += newest - p.newest - 1.0
+    }
+    p.newest = newest
+}
+
+/// A time of the stream's as one that runs on evenly.
+fn Player.even(p: Player, t: f64) -> f64 { t - (if p.leap_at > 0.0 && t >= p.leap_at { p.leap } else { p.leap_from }) }
+
+/// The other way around.
+fn Player.raw(p: Player, t: f64) -> f64 { if p.leap_at > 0.0 && t + p.leap >= p.leap_at + 29.0 { t + p.leap } else { t + p.leap_from } }
+
 /// Reads where playback is and how far back and ahead it can go.
 pub fn Player.look(mut p: Player) needs { bloodlive.native.Sys } {
-    p.reach.pos = p.number("time-pos")
+    let at = p.number("time-pos")
     p.reach.length = p.number("duration")
     if (try std.json.Value.parse(p.text("demuxer-cache-state"))) is .Ok(v) {
         p.rate = num(v, "raw-input-rate")
@@ -396,10 +423,15 @@ pub fn Player.look(mut p: Player) needs { bloodlive.native.Sys } {
                 let .Some(one) = list.at_view(i) else { break }
                 let a = num(one, "start")
                 let b = num(one, "end")
-                if p.reach.pos >= a - 2.0 && p.reach.pos <= b + 2.0 { p.reach.from = a; p.reach.to = b }
+                if at >= a - 2.0 && at <= b + 2.0 {
+                    if p.item.live { p.notice(b) }
+                    p.reach.from = p.even(a)
+                    p.reach.to = p.even(b)
+                }
             }
         }
     }
+    p.reach.pos = p.even(at)
     if !p.item.live && p.reach.length > 0.0 { p.reach.from = 0.0; p.reach.to = p.reach.length }
 }
 

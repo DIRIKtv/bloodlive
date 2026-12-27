@@ -2,7 +2,7 @@
 /// mpv: those are queued as `Act`s for the main loop.
 namespace bloodlive
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Show)
 pub enum Page { Welcome, Home, Live, Guide, Demand, Tapes, Settings, Health }
 
 /// Which channels the Live page lists.
@@ -280,6 +280,8 @@ pub struct State {
     pub speed: u64 = SPEED_1
     /// Slow motion ends here, on the stream's clock; 0 when it is off.
     pub slow_until: f64 = 0.0
+    /// The slow replay has really begun.
+    pub slow_on: bool = false
     /// When the next episode starts by itself, on the animation clock; 0 for not at all.
     pub next_at: f64 = 0.0
     pub float: bool = false

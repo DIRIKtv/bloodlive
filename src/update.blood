@@ -154,8 +154,8 @@ pub fn sweep(exe: str) needs { std.sys.Fs } {
     if home.ends_with(".app") { let _ = try std.sys.Fs.remove_tree("$home.old"); return }
     let files: Vec<str> = []
     // Only beside the program and its fonts, never a wider search.
-    for sub in ["", "fonts"] {
-        let dir = if sub.is_empty() { home.clone() } else { std.path.join(home, sub) }
+    let homes = [home.clone(), std.path.join(home, "fonts")]
+    for dir in homes {
         let .Ok(list) = try std.sys.Fs.list(dir) else { continue }
         for e in list { if e.kind is .File && (ends_old(e.name) || e.name == "${bloodlive.file_name(exe)}.old") { files.push(std.path.join(dir, e.name)) } }
     }

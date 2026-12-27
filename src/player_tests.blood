@@ -8,3 +8,17 @@ test "a stream address stays one argument" {
 test "milliseconds are written as mpv's seconds" {
     assert seconds(0) == "0.000" && seconds(1500) == "1.500" && seconds(-50) == "-0.050" && seconds(-2007) == "-2.007"
 }
+
+test "a clock that is set again leaves the time line even" {
+    let p = silent()
+    p.item = Item { url: "x", live: true }
+    p.notice(50.0)
+    p.notice(55.0)
+    assert p.even(40.0) == 40.0 && p.raw(40.0) == 40.0
+    // The channel's clock leaps from 55 to 9000, and a second of new pictures has come in.
+    p.notice(9000.0)
+    assert p.even(54.0) == 54.0 && p.even(9000.0) == 56.0 && p.even(9010.0) == 66.0
+    assert p.raw(54.0) == 54.0 && p.raw(56.0) == 9000.0 && p.raw(66.0) == 9010.0
+    p.notice(9010.0)
+    assert p.even(9010.0) == 66.0
+}

@@ -187,6 +187,8 @@ pub fn main_window() -> u64 needs { Sys } {
 /// move, outside the page, ends that wait. `post` and `pass` are PostMessageW and DefSubclassProc.
 pub fn pressed(window: u64, msg: u32, wp: u64, lp: u64, post: u64, pass: u64) -> u64 needs { Sys } {
     if msg == 0xA1 && wp == 2 { let _ = Sys.message(post, window, 0x200, 0, 0xFFFF_FFFF) }
+    // Windows keeps the button's release to itself after moving the window, so the page is told.
+    if msg == 0x232 && is_small(window) { let _ = Sys.message(post, window, 0x202, 0, 0xFFFF_FFFF) }
     if (msg == 0x83 || msg == 0x84) && is_small(window) {
         // The small window has no frame at all, but its edges still resize it.
         if msg == 0x83 { return 0 }

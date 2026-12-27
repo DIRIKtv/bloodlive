@@ -93,7 +93,7 @@ fn record_only(cfg: bloodlive.store.Config, dirs: bloodlive.store.Dirs, c: blood
     let zone = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
     p.record(unused(std.path.join(dir, bloodlive.schedule.file_name(c.name, "", from + zone))))
     p.play(bloodlive.player.Item { url: c.url.clone(), agent: c.agent.clone(), referer: c.referer.clone() })
-    bloodlive.native.print("Recording ${c.name} for $minutes minutes.")
+    bloodlive.native.print("Recording ${c.name} for ${if minutes == 1 { "1 minute" } else { "$minutes minutes" }}.")
     bloodlive.native.stay_awake(true, false)
     let end = from + minutes.to_i64() * 60
     let size: u64 = 0

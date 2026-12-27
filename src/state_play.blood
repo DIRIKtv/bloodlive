@@ -333,7 +333,11 @@ pub fn State.heed(mut s: State, r: bloodlive.player.Reach) {
         // The shortest distance to the newest second is what this stream needs to run smoothly.
         if d < s.lag { s.lag = d }
     }
-    if s.slow_until > 0.0 && r.pos >= s.slow_until { s.slow_until = 0.0; s.pace(SPEED_1) }
+    // The jump back takes a moment, so the end only counts once the player has been seen before it.
+    if s.slow_until > 0.0 {
+        if r.pos < s.slow_until - 0.5 { s.slow_on = true }
+        if s.slow_on && r.pos >= s.slow_until { s.slow_until = 0.0; s.pace(SPEED_1) }
+    }
     // Nothing plays faster than it airs.
     if s.current.is_some() && s.speed > SPEED_1 && s.behind() == 0.0 { s.pace(SPEED_1) }
 }
@@ -364,6 +368,16 @@ pub fn State.close_tiles(mut s: State) {
     if s.tiles.is_empty() { return }
     s.tiles.clear()
     s.listen_to(0)
+}
+
+/// The picture under the pointer is the one that is heard, away from the controls.
+pub fn State.point(mut s: State) {
+    if !s.full || s.tiles.is_empty() || s.panel || s.menu != .None || s.py <= 80.0 || s.py >= s.h - 130.0 { return }
+    let n = s.tiles.len() + 1
+    for k in 0..n {
+        let b = bloodlive.tile_rect(n, k, s.w, s.h)
+        if s.ear != k && s.px >= b.x && s.px < b.right() && s.py >= b.y && s.py < b.bottom() { s.listen_to(k); return }
+    }
 }
 
 /// Sound comes from one picture.
@@ -644,7 +658,8 @@ pub fn State.act(mut s: State, move msg: Msg) {
             s.slow_until = 0.0
             if s.speed != SPEED_1 { s.pace(SPEED_1) }
             s.unpause()
-            if s.can_seek() { s.seek(s.live_edge()) }
+            // A little short of the newest second, so playing does not run dry at once.
+            if s.can_seek() { s.seek(std.num.min(s.live_edge(), s.reach.to - 1.5)) }
         } else if s.clip is .Some(c) {
             if c.kind == .Past { if s.by_url.lookup(c.channel) is .Some(ix) { s.tune(ix) } }
         }
@@ -653,7 +668,7 @@ pub fn State.act(mut s: State, move msg: Msg) {
             let here = s.reach.pos
             s.seek(here - JUMP.to_f64())
             s.unpause()
-            if slow { s.pace(1); s.slow_until = here } else if s.speed != SPEED_1 { s.slow_until = 0.0; s.pace(SPEED_1) }
+            if slow { s.pace(1); s.slow_until = here; s.slow_on = false } else if s.speed != SPEED_1 { s.slow_until = 0.0; s.pace(SPEED_1) }
         }
         .Delay(ms) => {
             let url = s.air_url()

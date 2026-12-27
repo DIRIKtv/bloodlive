@@ -331,7 +331,7 @@ priv fn record_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
 
 priv fn app_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
     let sk = s.skin()
-    switch(s, mut v, .Startup, "startup", "Open when the computer starts", "", w)
+    switch(s, mut v, .Startup, "startup", "Open when the computer starts", "Adds BloodLive to the programs you sign in with.", w)
     rule(sk, mut v, "r0")
     let state = match s.updating {
         3 => "The new version is in place. Restart to use it."

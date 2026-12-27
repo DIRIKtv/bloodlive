@@ -500,9 +500,9 @@ pub fn find(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                             .Film(k) => poster(s, mut v, "l", s.films.titles[k].art, name, 60.0, 44.0)
                             .Series(k) => poster(s, mut v, "l", s.shows.titles[k].art, name, 60.0, 44.0)
                         }
-                        v.col("t", ui.Box { w: bloodlive.theme.fixed(w - 130.0), h: .Hug }) { mut v =>
-                            bloodlive.theme.line(mut v, "n", name, 15.0, bloodlive.theme.SEMIBOLD, sk.text, w - 130.0)
-                            bloodlive.theme.line(mut v, "s", sub, 12.5, bloodlive.theme.REGULAR, if here { sk.soft } else { sk.muted }, w - 130.0)
+                        v.col("t", ui.Box { w: bloodlive.theme.fixed(w - 164.0), h: .Hug }) { mut v =>
+                            bloodlive.theme.line(mut v, "n", name, 15.0, bloodlive.theme.SEMIBOLD, sk.text, w - 164.0)
+                            bloodlive.theme.line(mut v, "s", sub, 12.5, bloodlive.theme.REGULAR, if here { sk.soft } else { sk.muted }, w - 164.0)
                         }
                         v.space()
                         let icon: bloodlive.icon.Icon = match hit { .Channel(_) => .Tv, .Show { ix: _, at: _ } => .Guide, _ => .Film }
