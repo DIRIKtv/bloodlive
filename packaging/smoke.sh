@@ -7,6 +7,12 @@ cd "$(dirname "$0")/.."
 . packaging/serve.sh
 sh tools/shots.sh "$exe" shots home live guide settings welcome search aurora blood
 pages="home live guide settings welcome search aurora blood"
+# The pages that need a provider login, answered by the made-up one.
+for few in "demand film series show" "tapes hiding playback subtitles" "recording app update limit"; do
+    ARGS="--source Provider" sh tools/shots.sh "$exe" shots $few
+    pages="$pages $few"
+done
+"$exe" --version || { echo "The command line did not answer"; exit 1; }
 if [ -f .demo/www/clip.ts ]; then sh tools/shots.sh "$exe" shots player; pages="$pages player"
     grep "playing: 720p" shots/player.log || { cat shots/player.log; echo "The clip did not play"; exit 1; }
 fi

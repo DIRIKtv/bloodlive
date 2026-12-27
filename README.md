@@ -19,21 +19,55 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 
 | | |
 |---|---|
-| ![Live TV](docs/screens/live.png) | ![The programme guide](docs/screens/guide.png) |
-| ![The player](docs/screens/player.png) | ![Search](docs/screens/search.png) |
+| ![The player, with its time bar](docs/screens/player.jpg) | ![Four channels at once](docs/screens/multi.jpg) |
+| ![The programme guide](docs/screens/guide.png) | ![Films](docs/screens/demand.png) |
+| ![A series and its episodes](docs/screens/series.png) | ![Recordings](docs/screens/tapes.png) |
+| ![Live TV](docs/screens/live.png) | ![Search](docs/screens/search.png) |
 
 ![The Blood theme](docs/screens/blood.png)
 
 ## What it does
 
-- **Sources:** M3U links, M3U files and Xtream logins, as many as you like.
-- **Guide:** XMLTV, plain or gzipped. BloodLive uses the guide your playlist or provider names, or one you give it.
-- **Player:** full screen, audio tracks, subtitles, picture shape, and a small player that stays while you browse.
-- **Finding things:** search, categories, favorites and recent channels.
-- **Themes:** charcoal, or the black and crimson of [blood-lang.org](https://blood-lang.org), under **Settings > Look**.
-- **Movement:** cards light up under the pointer, titles arrive letter by letter, and a silk or aurora backdrop is there if you want one. "Reduce motion" in Settings stops all of it.
+**Watching**
 
-Films and series from Xtream providers are not supported yet.
+- **Pause and rewind live TV**, up to an hour back. Jump back 15 seconds, or see the last 15 again in slow motion.
+- **Catch-up:** play programmes that already aired, or start the one that is on from its beginning, on channels whose provider keeps them.
+- **Films and series** from Xtream logins, with details, "Continue watching" and the next episode by itself.
+- **Several channels at once**, up to four. The one you point at is the one you hear.
+- **A small window** that stays on top of everything else.
+- **Recording:** now, later from the guide, or every showing of a programme. Files are ordinary `.ts` video.
+
+**Finding**
+
+- **Search** covers channels, the whole guide, films and series.
+- **The guide** reads XMLTV, plain or gzipped, up to a week ahead and as far back as your provider keeps programmes.
+- **Hide categories** you never watch with **Edit** beside "Categories".
+- **Tidy names** turn "US| ESPN ᴴᴰ" into "ESPN" with a small HD mark.
+
+**Picture and sound**
+
+- Audio delay, kept for each channel. Even loudness. Sharpening and smoother upscaling for poor streams.
+- Subtitles in the size, color and position you like. Audio tracks, picture shape, and a glow that spills onto the black bars.
+
+**Your provider**
+
+- **Stream health** shows what is arriving, what was dropped, and which channels keep giving trouble.
+- A warning before you go past the number of streams your login allows, and a countdown before it runs out.
+
+**The rest**
+
+- M3U links, M3U files and Xtream logins, as many as you like.
+- Two themes: charcoal, or the black and crimson of [blood-lang.org](https://blood-lang.org).
+- Updates inside the app, backups in one file, and a shared folder that keeps several computers the same.
+- Opening with the computer, and going straight to the last channel.
+
+All of it can be changed or switched off under **Settings**.
+
+### Good to know
+
+- Bookings are recorded only while BloodLive is open and the computer is awake. On Windows it keeps the computer awake while it plays or records.
+- With a login that allows one stream, recording takes the channel you are watching, and changing channels ends it. BloodLive asks first.
+- Rewinding keeps the last stretch on disk, 1 to 4 GB an hour for most channels, and removes it when you change channels.
 
 ## Install
 
@@ -78,23 +112,48 @@ BloodLive needs a processor from 2013 or later (AVX2) on Windows and Linux.
 
 ## Keys
 
-| Key | What it does |
+| Key | Anywhere |
 |---|---|
 | Ctrl+K, or Cmd+K on a Mac | Search |
 | Esc | Close, or go back |
 | Space | Pause or play |
+| B | Back 15 seconds |
+| N | The last 15 seconds again, in slow motion |
+| G | Go live |
+| R | Start or stop recording |
 | M | Mute |
 | Page Up, Page Down | Previous or next channel |
-| Left, Right | Previous or next channel, in the player |
-| Up, Down | Volume, in the player |
-| F or F11 | Full screen, in the player |
-| L | Channel list, in the player |
-| S | Add to or remove from favorites, in the player |
+
+| Key | In the player |
+|---|---|
+| Left, Right | Back or ahead 15 seconds. Previous or next channel when rewinding is off |
+| Up, Down | Volume |
+| F or F11 | Full screen |
+| W | The small window that stays on top |
+| V | Add another channel beside this one |
+| L | Channel list |
+| C | Subtitles |
+| I | Stream details |
+| S | Add to or remove from favorites |
+
+## Command line
+
+```sh
+bloodlive --play "ESPN"                       # open on the channel that fits best
+bloodlive --play "ESPN" --fullscreen          # or --float for the small window
+bloodlive --list news                         # print channels with "news" in their name
+bloodlive --record "ESPN" --minutes 90        # record without opening a window
+bloodlive --source "Home" --list              # use another of your sources
+```
+
+On Windows the program is `BloodLive.exe`, and on a Mac `BloodLive.app/Contents/MacOS/bloodlive`.
 
 ## Your data
 
-BloodLive talks only to the addresses in your sources: playlists, guides, logos and streams. It has no
-accounts, no analytics and no update check.
+BloodLive talks to the addresses in your sources: playlists, guides, logos, posters and streams. It has
+no accounts and no analytics. It asks GitHub for a new version only when you press **Look now**, or once a
+day if you switch that on, and sends nothing about you. An update is used only if it matches the checksum
+published with it.
 
 | System | Settings | Saved lists, guides and logos |
 |---|---|---|
@@ -103,7 +162,8 @@ accounts, no analytics and no update check.
 
 **Logins are stored unencrypted** in `settings.json`, in a folder only your account can open. Many
 providers also use plain `http`, which sends your login over the network unprotected; use their `https`
-address if they have one. Set `BLOODLIVE_HOME` to keep everything in a folder of your choice.
+address if they have one. A backup file, and the file in a shared folder, hold your logins too, so keep
+them where only you can read them. Set `BLOODLIVE_HOME` to keep everything in a folder of your choice.
 
 ## Build it yourself
 
@@ -127,8 +187,8 @@ Blood is a young language and still changes between versions, so `package.blood`
 
 | Folder | What is in it |
 |---|---|
-| `src/` | The app. `main.blood` is the loop, `state.blood` what is on screen and how it changes, `view*.blood` the pages, `fx.blood` the effects, `player.blood` the mpv binding |
-| `tools/` | A made-up profile for testing (`demo.py`), page screenshots (`shots.sh`), the icon (`icon.py`) and the Blood theme's fonts (`fonts.py`) |
+| `src/` | The app. `main.blood` is the loop, `state.blood` what is on screen and how it changes, `view*.blood` the pages, `fx.blood` the effects, `player.blood` the mpv binding, `native*.blood` what is asked of each system |
+| `tools/` | A made-up profile and provider for testing (`demo.py`, `serve.py`), page screenshots (`shots.sh`), the icon (`icon.py`) and the Blood theme's fonts (`fonts.py`) |
 | `packaging/` | Release archives and the checks run on them |
 
 ## Releases
@@ -137,7 +197,7 @@ Every update is a release with notes. To make one:
 
 1. Change the version in `package.blood` and `src/state.blood`.
 2. Describe the changes in a new section of `CHANGELOG.md`.
-3. Commit, then `git tag v0.2.0` and `git push origin main v0.2.0`.
+3. Commit, then `git tag v0.3.0` and `git push origin main v0.3.0`.
 
 GitHub Actions tests and builds each system, draws every page with the packaged app, and publishes the
 release with that changelog section as its notes.

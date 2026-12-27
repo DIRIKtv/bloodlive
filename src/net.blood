@@ -18,7 +18,7 @@ priv fn quoted(s: str) -> str {
 /// curl's settings for one download. They go to its standard input, so an address with a password
 /// in it never shows in a process list.
 pub fn config(url: str, dest: str, limit: u64, seconds: u64) -> str {
-    "url = ${quoted(url)}\noutput = ${quoted(dest)}\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nlocation\nfail\nsilent\ncompressed\ngloboff\nuser-agent = \"BloodLive/0.2\"\nconnect-timeout = 15\nmax-time = $seconds\nmax-filesize = $limit\n"
+    "url = ${quoted(url)}\noutput = ${quoted(dest)}\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nlocation\nfail\nsilent\ncompressed\ngloboff\nuser-agent = \"BloodLive/0.3\"\nconnect-timeout = 15\nmax-time = $seconds\nmax-filesize = $limit\n"
 }
 
 /// What went wrong, in words, from curl's exit status.

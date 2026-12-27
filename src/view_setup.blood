@@ -252,7 +252,7 @@ priv fn sources_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, p
     v.col("more", ui.Box { h: .Hug, style: plate }) { mut v =>
         deed(sk, mut v, "health", "Stream health", acc, w, 110.0) { mut v => button(sk, mut v, "b", .Some(.Pulse), "Open", .Quiet, .Go(.Health)) }
         rule(sk, mut v, "r0")
-        switch(s, mut v, .Tidy, "tidy", "Tidy channel names", "Turns \"US| ESPN ᴴᴰ\" into \"ESPN\" with a small HD mark.", w)
+        switch(s, mut v, .Tidy, "tidy", "Tidy names", "Turns \"US| ESPN ᴴᴰ\" into \"ESPN\" with a small HD mark, and cleans up categories.", w)
         rule(sk, mut v, "r1")
         pick(sk, mut v, "days", "Guide", "How far ahead it reaches. More takes longer to load.", ["1 day", "3 days", "7 days"], place([1, 3, 7], s.cfg.guide_days), w) { i => .Knob(.Days, [1u64, 3, 7][i]) }
         rule(sk, mut v, "r2")

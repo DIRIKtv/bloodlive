@@ -4,6 +4,39 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- **Pause and rewind live TV**, 30 minutes back unless you choose otherwise. B goes back 15 seconds, N shows them again in slow motion, and G goes live.
+- **Catch-up.** Programmes that already aired play from the guide, on channels whose provider keeps them.
+- **Films and series** from Xtream logins, with details, "Continue watching" and the next episode by itself.
+- **Several channels at once**, up to four, with sound from the one you point at.
+- **Recording:** now, later from the guide, or every showing of a programme, with time to spare at both ends.
+- **A small window** that stays on top. Press W in the player.
+- Search through the whole guide, films and series as well as channels.
+- Hiding categories, with **Edit** beside "Categories".
+- Tidy names: "US| ESPN ᴴᴰ" shows as "ESPN" with a small HD mark.
+- Even loudness, an audio delay kept for each channel, sharpening, and smoother upscaling.
+- Subtitle size, color, height and a dark plate behind the words.
+- An ambient glow on the black bars around the picture.
+- A stream health page, a warning before your provider's stream limit, and a countdown before your subscription ends.
+- Updates inside the app, checked against their published checksum. Looking for them once a day is off until you switch it on.
+- Backups in one file, and a shared folder that keeps several computers the same.
+- Opening BloodLive when the computer starts, and resuming the last channel.
+- A command line: `--play`, `--list`, `--record`, `--source`, `--fullscreen` and `--float`. See `--help`.
+
+### Changed
+
+- Clicking a programme in the guide opens its details, with Watch, Record and catch-up, instead of changing the channel.
+- Left and Right in the player move 15 seconds. They change channels only when rewinding is switched off. Page Up and Page Down always change channels.
+- Settings are sorted into tabs.
+
+### Known limits
+
+- Bookings are recorded only while BloodLive is open. Keeping the computer awake meanwhile works on Windows only.
+- The new features were tried on Windows. The Linux and macOS versions are checked automatically by drawing the pages and playing a clip.
+
 ## [0.2.1] - 2026-12-27
 
 ### Fixed
@@ -42,6 +75,7 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.3.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.0
 [0.2.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.1
 [0.2.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.0
 [0.1.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.1.0

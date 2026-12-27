@@ -47,6 +47,7 @@ pub fn Shelf.tidy(mut s: Shelf, on: bool) {
             t.tag = ""
         }
     }
+    for g in mut s.groups { g.tidy(on) }
 }
 
 /// Reads `get_vod_streams` or `get_series` with their categories. None when the answer is not a list.

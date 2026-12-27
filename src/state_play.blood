@@ -15,7 +15,7 @@ pub fn State.is_hidden(s: State, ix: u64) -> bool {
 /// Works out which categories show, and their order by size.
 pub fn State.sort_out(mut s: State) {
     s.hid.clear()
-    for g in 0..s.lib.groups.len() { s.hid.push(s.cfg.hidden.contains(s.cat_key(0, s.lib.groups[g].name))) }
+    for g in 0..s.lib.groups.len() { s.hid.push(s.cfg.hidden.contains(s.cat_key(0, s.lib.groups[g].key()))) }
     s.top.clear()
     for g in 0..s.lib.groups.len() { if !s.hid[g] { s.top.push(g) } }
     let sizes: Vec<u64> = []
@@ -33,9 +33,9 @@ pub fn State.sort_guided(mut s: State) {
 
 priv fn State.hide(mut s: State, kind: u64, g: Option<u64>, on: Option<bool>) {
     let names: Vec<str> = []
-    if kind == 0 { for x in s.lib.groups { names.push(x.name.clone()) } }
-    else if kind == 1 { for x in s.films.groups { names.push(x.name.clone()) } }
-    else { for x in s.shows.groups { names.push(x.name.clone()) } }
+    if kind == 0 { for x in s.lib.groups { names.push(x.key()) } }
+    else if kind == 1 { for x in s.films.groups { names.push(x.key()) } }
+    else { for x in s.shows.groups { names.push(x.key()) } }
     for i in 0..names.len() {
         if g is .Some(only) { if only != i { continue } }
         let key = s.cat_key(kind, names[i])
@@ -460,7 +460,7 @@ pub fn State.take_titles(mut s: State, series: bool, move shelf: bloodlive.vod.S
 
 /// Whether a film or series category is hidden.
 pub fn State.cat_hidden(s: State, series: bool, g: u64) -> bool {
-    let name = if series { s.shows.groups[g].name.clone() } else { s.films.groups[g].name.clone() }
+    let name = if series { s.shows.groups[g].key() } else { s.films.groups[g].key() }
     s.cfg.hidden.contains(s.cat_key(if series { 2 } else { 1 }, name))
 }
 

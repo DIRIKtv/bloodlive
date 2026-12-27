@@ -37,9 +37,19 @@ pub fn Library.tidy(mut lib: Library, on: bool) {
             c.tag = ""
         }
     }
+    for g in mut lib.groups { g.tidy(on) }
 }
 
-pub struct Group { pub name: str, pub count: u64 = 0 }
+/// A category. `raw` is its name in the list, and `name` the one to show.
+pub struct Group { pub name: str, pub count: u64 = 0, pub raw: str = "" }
+
+/// What the list calls it, which stays the same however it is shown.
+pub fn Group.key(g: Group) -> str { if g.raw.is_empty() { g.name.clone() } else { g.raw.clone() } }
+
+pub fn Group.tidy(mut g: Group, on: bool) {
+    g.raw = g.key()
+    g.name = if on { bloodlive.tidy.category(g.raw) } else { g.raw.clone() }
+}
 
 pub struct Library {
     pub channels: Vec<Channel> = []
