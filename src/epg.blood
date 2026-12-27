@@ -17,7 +17,7 @@ pub fn Guide.lane(g: Guide, c: bloodlive.m3u.Channel) -> Option<u64> {
     if !c.tvg.is_empty() {
         if g.index.lookup(bloodlive.text.lower(c.tvg)) is .Some(ix) { return .Some(ix) }
     }
-    g.index.lookup("name:${bloodlive.text.lower(c.name)}")
+    g.index.lookup("name:${bloodlive.text.lower(c.listed())}")
 }
 
 /// What is on at `now`, as an index into the lane.
@@ -78,8 +78,10 @@ priv fn days(year: i64, month: i64, day: i64) -> i64 {
 /// Reads a guide a piece at a time, so a 200 MB file never sits in memory whole.
 pub struct Reader {
     priv scan: xml.Scanner
-    priv wanted: Map<str, bool>
-    priv from: i64
+    /// Each wanted channel, and the earliest time worth keeping for it.
+    priv wanted: Map<str, i64>
+    /// The same for each lane.
+    priv early: Vec<i64> = []
     priv until: i64
     priv guide: Guide
     /// The channel element being read, if any.
@@ -92,31 +94,42 @@ pub struct Reader {
     priv done: bool = false
 }
 
-/// The keys that decide which channels a guide is kept for: each guide id, and each name.
-pub fn keys(lib: bloodlive.m3u.Library) -> Vec<str> {
-    let out: Vec<str> = []
+/// A channel to keep a guide for: its guide id, or its name, and the days of archive it has.
+pub struct Key { pub name: str, pub days: u64 = 0 }
+
+pub fn keys(lib: bloodlive.m3u.Library) -> Vec<Key> {
+    let out: Vec<Key> = []
     for c in lib.channels {
-        if !c.tvg.is_empty() { out.push(bloodlive.text.lower(c.tvg)) }
-        out.push("name:${bloodlive.text.lower(c.name)}")
+        if !c.tvg.is_empty() { out.push(Key { name: bloodlive.text.lower(c.tvg), days: c.days }) }
+        out.push(Key { name: "name:${bloodlive.text.lower(c.listed())}", days: c.days })
     }
     out
 }
 
-/// Keeps channels named in `keys`; programmes outside `from..until` are dropped.
-pub fn Reader.new(keys: Vec<str>, from: i64, until: i64) -> Reader {
-    let wanted: Map<str, bool> = Map.new()
-    for k in keys { wanted.insert(k.clone(), true) }
+/// Keeps the channels in `keys`, from four hours before `now` (or as far back as their archive goes)
+/// until `until`.
+pub fn Reader.new(keys: Vec<Key>, now: i64, until: i64) -> Reader {
+    let wanted: Map<str, i64> = Map.new()
+    for k in keys {
+        let from = now - std.num.max(std.num.min(k.days, 8).to_i64() * 86400, 14400)
+        if wanted.lookup(k.name) is .Some(had) { if had <= from { continue } }
+        wanted.insert(k.name.clone(), from)
+    }
     Reader {
         scan: xml.Scanner.with_options(xml.Options { reject_duplicate_attrs: false })
-        wanted: move wanted, from, until, guide: Guide {}
+        wanted: move wanted, until, guide: Guide {}
         now: Programme { start: 0, stop: 0, title: "" }
     }
 }
 
-priv fn Reader.lane_for(mut r: Reader, key: str) -> u64 {
-    if r.guide.index.lookup(key) is .Some(ix) { return ix }
+priv fn Reader.lane_for(mut r: Reader, key: str, from: i64) -> u64 {
+    if r.guide.index.lookup(key) is .Some(ix) {
+        if from < r.early[ix] { r.early[ix] = from }
+        return ix
+    }
     let ix = r.guide.lanes.len()
     r.guide.lanes.push([])
+    r.early.push(from)
     r.guide.index.insert(key.clone(), ix)
     ix
 }
@@ -131,12 +144,11 @@ priv fn Reader.start(mut r: Reader, t: xml.Token) {
         if t.attr(buf, "start") is .Some(a) { start = a.value(buf) }
         if t.attr(buf, "stop") is .Some(a) { stop = a.value(buf) }
         r.keep = false
-        let known = r.guide.index.lookup(id)
-        if known.is_none() && !r.wanted.contains(id) { return }
+        let from: i64 = if r.guide.index.lookup(id) is .Some(ix) { r.early[ix] } else if r.wanted.lookup(id) is .Some(t) { t } else { return }
         let .Some(s) = when(start) else { return }
         let e = when(stop) ?? (s + 3600)
-        if e <= r.from || s >= r.until || e <= s { return }
-        r.lane = r.lane_for(id)
+        if e <= from || s >= r.until || e <= s { return }
+        r.lane = r.lane_for(id, from)
         r.now = Programme { start: s, stop: e, title: "" }
         r.keep = true
     } else if t.named(buf, "channel") {
@@ -154,12 +166,14 @@ priv fn Reader.start(mut r: Reader, t: xml.Token) {
 priv fn Reader.text(mut r: Reader, move s: str) {
     match r.into {
         1 => r.now.title.push(s)
-        2 => if r.now.about.len() < 600 { r.now.about.push(s) }
+        2 => if r.now.about.len() < 400 { r.now.about.push(s) }
         3 => {
             let key = "name:${bloodlive.text.lower(s.trim())}"
-            if r.wanted.contains(key) && r.guide.index.lookup(key).is_none() {
-                let ix = r.lane_for(r.channel.clone())
-                r.guide.index.insert(key, ix)
+            if r.wanted.lookup(key) is .Some(from) {
+                if r.guide.index.lookup(key).is_none() {
+                    let ix = r.lane_for(r.channel.clone(), from)
+                    r.guide.index.insert(key, ix)
+                }
             }
         }
         _ => {}

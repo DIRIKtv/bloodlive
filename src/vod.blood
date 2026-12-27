@@ -1,0 +1,158 @@
+/// Films and series from an Xtream account: the lists, and one title's details.
+namespace bloodlive.vod
+
+/// One poster: a film, or a whole series.
+pub struct Title {
+    pub id: str
+    pub name: str
+    pub raw: str
+    pub tag: str = ""
+    pub art: str = ""
+    pub group: u64 = 0
+    pub ext: str = ""
+    pub rating: str = ""
+}
+
+pub struct Shelf { pub titles: Vec<Title> = [], pub groups: Vec<bloodlive.m3u.Group> = [] }
+
+pub struct Episode {
+    pub id: str
+    pub name: str
+    pub season: u64
+    pub number: u64
+    pub ext: str = ""
+    pub about: str = ""
+    pub seconds: i64 = 0
+}
+
+pub struct Detail {
+    pub id: str
+    pub about: str = ""
+    pub cast: str = ""
+    pub genre: str = ""
+    pub year: str = ""
+    pub seconds: i64 = 0
+    pub seasons: Vec<u64> = []
+    pub episodes: Vec<Episode> = []
+}
+
+pub fn Shelf.tidy(mut s: Shelf, on: bool) {
+    for t in mut s.titles {
+        if on {
+            let n = bloodlive.tidy.tidy(t.raw)
+            t.name = n.name
+            t.tag = n.tag
+        } else {
+            t.name = t.raw.clone()
+            t.tag = ""
+        }
+    }
+}
+
+/// Reads `get_vod_streams` or `get_series` with their categories. None when the answer is not a list.
+pub fn parse(categories: str, list: str, series: bool) -> Option<Shelf> {
+    let names: Map<str, str> = Map.new()
+    let index: Map<str, u64> = Map.new()
+    let out = Shelf {}
+    if (try std.json.Value.parse(categories)) is .Ok(cats) {
+        for i in 0..cats.len() {
+            let .Some(c) = cats.at_view(i) else { break }
+            names.insert(bloodlive.xtream.field(c, "category_id"), bloodlive.xtream.field(c, "category_name"))
+        }
+    }
+    let .Ok(all) = try std.json.Value.parse(list) else { return .None }
+    if !all.is_array() { return .None }
+    for i in 0..all.len() {
+        let .Some(x) = all.at_view(i) else { break }
+        let id = bloodlive.xtream.field(x, if series { "series_id" } else { "stream_id" })
+        if id.is_empty() { continue }
+        let raw = bloodlive.xtream.field(x, "name").trim()
+        if raw.is_empty() { raw = "Untitled $id" }
+        let group = names.lookup(bloodlive.xtream.field(x, "category_id")) ?? ""
+        if group.is_empty() { group = "Other" }
+        let g = if index.lookup(group) is .Some(at) { at } else {
+            let at = out.groups.len()
+            out.groups.push(bloodlive.m3u.Group { name: group.clone() })
+            index.insert(group.clone(), at)
+            at
+        }
+        out.groups[g].count += 1
+        out.titles.push(Title {
+            id, name: raw.clone(), raw, group: g
+            art: bloodlive.xtream.field(x, if series { "cover" } else { "stream_icon" })
+            ext: bloodlive.xtream.field(x, "container_extension")
+            rating: rating(bloodlive.xtream.field(x, "rating"))
+        })
+    }
+    .Some(out)
+}
+
+/// "7.4" out of whatever the panel wrote; "" for none.
+priv fn rating(s: str) -> str {
+    let t = s.trim()
+    if t.is_empty() || t == "0" || t == "0.0" || t.len() > 4 { "" } else { t }
+}
+
+/// "01:42:10" as seconds.
+priv fn clock(s: str) -> i64 {
+    let total: i64 = 0
+    for part in s.split(":") { total = total * 60 + (part.trim().parse_i64() ?? 0) }
+    total
+}
+
+priv fn seconds(info: std.json.Value) -> i64 {
+    let n = bloodlive.xtream.field(info, "duration_secs").parse_i64() ?? 0
+    if n > 0 { n } else { clock(bloodlive.xtream.field(info, "duration")) }
+}
+
+/// The first that is not empty.
+priv fn first(v: std.json.Value, keys: [str]) -> str {
+    for k in keys { let s = bloodlive.xtream.field(v, k); if !s.trim().is_empty() { return s.trim() } }
+    ""
+}
+
+/// Reads `get_vod_info` or `get_series_info`.
+pub fn detail(id: str, text: str) -> Option<Detail> {
+    let .Ok(v) = try std.json.Value.parse(text) else { return .None }
+    let out = Detail { id: id.clone() }
+    if v.get_view("info") is .Some(info) {
+        out.about = first(info, ["plot", "description", "overview"])
+        out.cast = first(info, ["cast", "actors"])
+        out.genre = first(info, ["genre"])
+        out.seconds = seconds(info)
+        let date = first(info, ["releaseDate", "releasedate", "release_date", "year"])
+        if date.len() >= 4 { if (date[0..4].parse_u64() ?? 0) > 0 { out.year = date[0..4].clone() } }
+    }
+    if v.get_view("episodes") is .Some(eps) {
+        // Seasons by number, or, from some panels, a plain list of seasons.
+        if eps is .Object { keys, values } {
+            for i in 0..keys.len() { season(mut out, values[i], keys[i].parse_u64() ?? (i + 1)) }
+        } else { for i in 0..eps.len() { if eps.at_view(i) is .Some(one) { season(mut out, one, i + 1) } } }
+        out.episodes.sort_by { a, b =>
+            let x = a.season * 100000 + a.number
+            let y = b.season * 100000 + b.number
+            if x < y { Ordering.Less } else if x > y { Ordering.Greater } else { Ordering.Equal }
+        }
+        for e in out.episodes { if !out.seasons.contains(e.season) { out.seasons.push(e.season) } }
+    }
+    .Some(out)
+}
+
+priv fn season(mut d: Detail, list: std.json.Value, number: u64) {
+    for i in 0..list.len() {
+        let .Some(e) = list.at_view(i) else { break }
+        let id = bloodlive.xtream.field(e, "id")
+        if id.is_empty() { continue }
+        let n = bloodlive.xtream.field(e, "episode_num").parse_u64() ?? (i + 1)
+        let made = Episode {
+            id, name: bloodlive.xtream.field(e, "title").trim(), season: bloodlive.xtream.field(e, "season").parse_u64() ?? number, number: n
+            ext: bloodlive.xtream.field(e, "container_extension")
+        }
+        if e.get_view("info") is .Some(info) {
+            made.about = first(info, ["plot", "overview"])
+            made.seconds = seconds(info)
+        }
+        if made.name.is_empty() { made.name = "Episode $n" }
+        d.episodes.push(made)
+    }
+}

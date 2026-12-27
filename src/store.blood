@@ -14,6 +14,10 @@ pub struct Source {
     pub epg: str = ""
 }
 
+/// Sound moved against the picture on one channel, in milliseconds.
+@derive(std.Json, Eq)
+pub struct Delay { pub url: str, pub ms: i64 }
+
 @derive(std.Json, Eq)
 pub struct Config {
     pub sources: Vec<Source> = []
@@ -28,6 +32,60 @@ pub struct Config {
     pub calm: bool = false
     pub loud: Option<u64> = .None
     pub software: bool = false
+
+    /// Categories the viewer hid, as "source|kind|name" with kind "live", "film" or "show".
+    pub hidden: Vec<str> = []
+    pub tidy: bool = true
+    /// Days of guide to keep ahead.
+    pub guide_days: u64 = 3
+    /// Minutes of live TV kept for going back; 0 is off.
+    pub rewind: u64 = 30
+    pub level: bool = false
+    pub smooth: bool = true
+    /// 0 off, 1 light, 2 strong.
+    pub sharpen: u64 = 0
+    pub ambient: bool = false
+    pub delays: Vec<Delay> = []
+    /// Subtitles: size in percent, an index into the colours, percent up from the bottom, and a dark plate.
+    pub sub_size: u64 = 100
+    pub sub_ink: u64 = 0
+    pub sub_lift: u64 = 0
+    pub sub_plate: bool = false
+
+    pub record_dir: str = ""
+    /// Minutes to record before and after a programme.
+    pub lead: u64 = 1
+    pub trail: u64 = 3
+    pub bookings: Vec<bloodlive.schedule.Booking> = []
+    pub rules: Vec<bloodlive.schedule.Rule> = []
+    pub skipped: Vec<str> = []
+
+    pub resume: bool = false
+    pub startup: bool = false
+    pub updates: bool = true
+    pub looked: i64 = 0
+    /// Warn when a subscription is about to end, and before going over the provider's streams.
+    pub remind: bool = true
+    pub guard: bool = true
+    /// A folder shared between computers, and when this one last wrote or read it.
+    pub sync_dir: str = ""
+    pub synced: i64 = 0
+    /// Where the small window was: left, top, width, height.
+    pub small: Vec<i64> = []
+}
+
+pub fn Config.delay(c: Config, url: str) -> i64 {
+    for d in c.delays { if d.url == url { return d.ms } }
+    0
+}
+
+pub fn Config.set_delay(mut c: Config, url: str, ms: i64) {
+    c.delays.retain { d => d.url != url }
+    if ms != 0 { c.delays.push(Delay { url: url.clone(), ms }) }
+}
+
+pub fn Config.flip_hidden(mut c: Config, key: str) {
+    if c.hidden.contains(key) { c.hidden.retain { k => k != key } } else { c.hidden.push(key.clone()) }
 }
 
 pub fn Config.volume(c: Config) -> u64 { c.loud ?? 80 }
@@ -106,22 +164,69 @@ pub fn sweep(d: Dirs, now_ns: i64) needs { std.sys.Fs } {
     }
 }
 
-priv fn file(d: Dirs) -> str { std.path.join(d.config, "settings.json") }
-
-/// A missing file is a first run. A damaged one is kept aside, never overwritten silently.
-pub fn load(d: Dirs) -> Config needs { std.sys.Fs } {
-    let path = file(d)
-    let .Ok(raw) = try std.sys.Fs.read(path) else { return Config {} }
+/// Reads one of the app's files. A missing one is a first run. A damaged one is kept aside, never
+/// overwritten silently.
+priv fn read<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return .None }
     let text = std.text.from_utf8_slice(raw.view_of()) ?? ""
-    match try std.json.decode<Config>(text) {
-        .Ok(c) => c
+    match move (try std.json.decode<T>(text)) {
+        .Ok(c) => .Some(c)
         .Err(_) => {
             let _ = try std.sys.Fs.rename(path, "$path.damaged")
-            Config {}
+            .None
         }
     }
 }
 
-pub fn save(d: Dirs, c: Config) -> bool needs { std.sys.Fs } {
-    (try std.sys.Fs.write_atomic(file(d), std.bytes.of_str(std.json.encode(c)))).is_ok()
+priv fn write<T: std.Json>(path: str, x: T) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(x)))).is_ok()
 }
+
+pub fn load(d: Dirs) -> Config needs { std.sys.Fs } { read<Config>(std.path.join(d.config, "settings.json")) ?? Config {} }
+pub fn save(d: Dirs, c: Config) -> bool needs { std.sys.Fs } { write(std.path.join(d.config, "settings.json"), c) }
+
+pub fn load_seen(d: Dirs) -> bloodlive.seen.Log needs { std.sys.Fs } { read<bloodlive.seen.Log>(std.path.join(d.config, "watched.json")) ?? bloodlive.seen.Log {} }
+pub fn save_seen(d: Dirs, l: bloodlive.seen.Log) -> bool needs { std.sys.Fs } { write(std.path.join(d.config, "watched.json"), l) }
+
+pub fn load_health(d: Dirs) -> bloodlive.health.Record needs { std.sys.Fs } { read<bloodlive.health.Record>(std.path.join(d.config, "health.json")) ?? bloodlive.health.Record {} }
+pub fn save_health(d: Dirs, r: bloodlive.health.Record) -> bool needs { std.sys.Fs } { write(std.path.join(d.config, "health.json"), r) }
+
+// --- Backup and sync ---
+
+/// Everything worth moving to another computer.
+@derive(std.Json, Eq)
+pub struct Backup {
+    pub app: str = "BloodLive"
+    pub version: str = ""
+    pub made: i64 = 0
+    pub config: Config
+    pub seen: bloodlive.seen.Log = bloodlive.seen.Log {}
+}
+
+/// Takes `theirs`, but keeps what belongs to this computer: folders, startup, decoding and windows.
+pub fn adopt(mine: Config, move theirs: Config) -> Config {
+    theirs.record_dir = mine.record_dir.clone()
+    theirs.sync_dir = mine.sync_dir.clone()
+    theirs.synced = mine.synced
+    theirs.startup = mine.startup
+    theirs.software = mine.software
+    theirs.looked = mine.looked
+    theirs.small = mine.small.clone()
+    theirs
+}
+
+/// What two computers would both keep, for telling whether anything changed.
+pub fn shared(c: Config) -> Config { adopt(Config {}, c.clone()) }
+
+pub fn write_backup(path: str, b: Backup) -> bool needs { std.sys.Fs } { write(path, b) }
+
+/// None when the file is missing or is something else.
+pub fn read_backup(path: str) -> Option<Backup> needs { std.sys.Fs } {
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return .None }
+    let text = std.text.from_utf8_slice(raw.view_of()) ?? ""
+    let .Ok(b) = try std.json.decode<Backup>(text) else { return .None }
+    if b.app != "BloodLive" { return .None }
+    .Some(b)
+}
+
+pub const SYNC_FILE: str = "BloodLive-settings.json"

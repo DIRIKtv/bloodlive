@@ -462,7 +462,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                     let url = guide_url(s)
                     if !url.is_empty() {
                         s.guide_loading = true
-                        let _ = jobs.send(.Guide { source, url, keys: bloodlive.epg.keys(s.lib), now: s.now, fresh: s.renew })
+                        let _ = jobs.send(.Guide { source, url, keys: bloodlive.epg.keys(s.lib), now: s.now, days: s.cfg.guide_days, fresh: s.renew })
                     }
                 }
                 .Failed { source, why } => if source == s.cfg.active {

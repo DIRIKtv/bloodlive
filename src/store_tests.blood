@@ -69,3 +69,29 @@ test "removing the active source picks another" {
     c.remove(a)
     assert c.active == 0
 }
+
+test "a backup brings settings over but leaves this computer's own alone" {
+    provide { std.sys.MemFs } {
+        let theirs = Config { theme: 1, record_dir: "/elsewhere", startup: true, hidden: ["1|live|News"] }
+        let b = Backup { version: "9", made: 5, config: theirs.clone() }
+        assert write_backup("/b.json", b)
+        let back = read_backup("/b.json") ?? Backup { config: Config {} }
+        assert back == b
+        let mine = Config { record_dir: "/here", sync_dir: "/s", synced: 4 }
+        let now = adopt(mine, back.config.clone())
+        assert now.theme == 1 && now.hidden.len() == 1 && now.record_dir == "/here" && now.sync_dir == "/s" && !now.startup
+        assert shared(now) == shared(theirs)
+        std.sys.write_text("/other.json", "{\"config\":1}")?
+        assert read_backup("/other.json").is_none()
+    }
+}
+
+test "a sound delay is kept per channel and forgotten at zero" {
+    let c = Config {}
+    c.set_delay("a", 200)
+    c.set_delay("b", -100)
+    c.set_delay("a", 250)
+    assert c.delay("a") == 250 && c.delay("b") == -100 && c.delay("c") == 0
+    c.set_delay("a", 0)
+    assert c.delays.len() == 1
+}

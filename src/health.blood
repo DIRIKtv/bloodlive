@@ -1,0 +1,56 @@
+/// How each channel has behaved: how often it opened, failed or ran dry. Kept on this computer.
+namespace bloodlive.health
+
+@derive(std.Json, Eq)
+pub struct Tally {
+    pub url: str
+    pub name: str
+    pub opens: u64 = 0
+    pub fails: u64 = 0
+    pub stalls: u64 = 0
+    /// Time from asking for the channel to its first picture, added up over `starts`.
+    pub waited: u64 = 0
+    pub starts: u64 = 0
+    pub last: i64 = 0
+}
+
+@derive(std.Json, Eq)
+pub struct Record { pub list: Vec<Tally> = [] }
+
+/// One second of the stream that is playing.
+@derive(Copy)
+pub struct Sample { pub rate: f32, pub buffer: f32, pub drops: f32 }
+
+priv fn Record.at(mut r: Record, url: str, name: str, now: i64) -> u64 {
+    for i in 0..r.list.len() { if r.list[i].url == url { r.list[i].last = now; r.list[i].name = name.clone(); return i } }
+    // The channel seen longest ago makes room.
+    if r.list.len() >= 500 {
+        let old: u64 = 0
+        for i in 0..r.list.len() { if r.list[i].last < r.list[old].last { old = i } }
+        let _ = try r.list.swap_remove(old)
+    }
+    r.list.push(Tally { url: url.clone(), name: name.clone(), last: now })
+    r.list.len() - 1
+}
+
+pub fn Record.opened(mut r: Record, url: str, name: str, now: i64) { let i = r.at(url, name, now); r.list[i].opens += 1 }
+pub fn Record.failed(mut r: Record, url: str, name: str, now: i64) { let i = r.at(url, name, now); r.list[i].fails += 1 }
+pub fn Record.stalled(mut r: Record, url: str, name: str, now: i64) { let i = r.at(url, name, now); r.list[i].stalls += 1 }
+pub fn Record.started(mut r: Record, url: str, name: str, now: i64, ms: u64) {
+    let i = r.at(url, name, now)
+    r.list[i].starts += 1
+    r.list[i].waited += ms
+}
+
+/// Trouble per try: a failure weighs four times as much as a pause to buffer.
+pub fn Tally.trouble(t: Tally) -> f32 { (t.fails * 4 + t.stalls).to_f32() / std.num.max(t.opens, 1).to_f32() }
+
+/// Channels with any trouble, worst first.
+pub fn Record.worst(r: Record) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..r.list.len() { if r.list[i].fails + r.list[i].stalls > 0 { out.push(i) } }
+    let score: Vec<f32> = []
+    for t in r.list { score.push(t.trouble()) }
+    out.sort_by { a, b => if score[a] > score[b] { Ordering.Less } else if score[a] < score[b] { Ordering.Greater } else { Ordering.Equal } }
+    out
+}

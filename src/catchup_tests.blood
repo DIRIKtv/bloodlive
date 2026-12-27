@@ -1,0 +1,23 @@
+namespace bloodlive.catchup
+
+priv fn chan(url: str, mode: str, pattern: str) -> bloodlive.m3u.Channel { bloodlive.m3u.Channel { name: "x", url: url.clone(), days: 7, catchup: mode.clone(), pattern: pattern.clone() } }
+
+test "dates come out as the calendar has them" {
+    assert stamp(1766836800) == "2025-12-27:12-00"
+    assert stamp(1709208000) == "2024-02-29:12-00"
+    assert stamp(0) == "1970-01-01:00-00"
+}
+
+test "each kind of archive gets its own address" {
+    let a: i64 = 1766836800
+    let b = a + 3600
+    assert url(chan("http://h:80/live/u/p/12.ts", "xc", ""), a, b, b, 3600) == "http://h:80/timeshift/u/p/60/2025-12-27:13-00/12.ts"
+    assert url(chan("http://h/u/p/12.m3u8", "xc", ""), a, b, b, 0) == "http://h/timeshift/u/p/60/2025-12-27:12-00/12.ts"
+    assert url(chan("http://h/one/index.m3u8?token=q", "flussonic", ""), a, b, b, 0) == "http://h/one/timeshift_abs-$a.m3u8?token=q"
+    assert url(chan("http://h/one", "shift", ""), a, b, b, 0) == "http://h/one?utc=$a&lutc=$b"
+    assert url(chan("http://h/one", "append", "?s={utc}&d=$${duration}"), a, b, b, 0) == "http://h/one?s=$a&d=3600"
+    assert url(chan("http://h/one", "default", "http://a/{Y}/{m}/{d}/{H}{M}"), a, b, b, 0) == "http://a/2025/12/27/1200"
+    let none = chan("http://h/one", "shift", "")
+    none.days = 0
+    assert url(none, a, b, b, 0) == ""
+}

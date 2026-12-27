@@ -1,0 +1,47 @@
+/// How far the viewer got in films, episodes and recordings.
+namespace bloodlive.seen
+
+@derive(std.Json, Eq)
+pub struct Seen {
+    /// "film", "episode" or "file".
+    pub kind: str
+    pub source: u64 = 0
+    /// The film's or episode's id, or the recording's path.
+    pub id: str
+    pub ext: str = ""
+    pub title: str
+    pub sub: str = ""
+    pub art: str = ""
+    /// The series an episode belongs to.
+    pub show: str = ""
+    pub pos: i64 = 0
+    pub length: i64 = 0
+    pub at: i64 = 0
+    pub done: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct Log { pub list: Vec<Seen> = [] }
+
+pub fn Log.find(l: Log, kind: str, source: u64, id: str) -> Option<u64> {
+    for i in 0..l.list.len() { if l.list[i].id == id && l.list[i].source == source && l.list[i].kind == kind { return .Some(i) } }
+    .None
+}
+
+/// Puts `s` first. Something watched to within its last twentieth, or its last two minutes, counts as done.
+pub fn Log.note(mut l: Log, move s: Seen) {
+    s.done = s.length > 0 && (s.pos >= s.length - 120 || s.pos * 20 >= s.length * 19)
+    let id = s.id.clone()
+    let source = s.source
+    let kind = s.kind.clone()
+    l.list.retain { x => !(x.id == id && x.source == source && x.kind == kind) }
+    l.list.push(move s)
+    l.list.sort_by { a, b => if a.at > b.at { Ordering.Less } else if a.at < b.at { Ordering.Greater } else { Ordering.Equal } }
+    l.list.truncate(400)
+}
+
+/// Where to start: a little before the place it was left, or from the top.
+pub fn Log.resume(l: Log, kind: str, source: u64, id: str) -> i64 {
+    let .Some(i) = l.find(kind, source, id) else { return 0 }
+    if l.list[i].done || l.list[i].pos < 30 { 0 } else { l.list[i].pos - 5 }
+}

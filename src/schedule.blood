@@ -1,0 +1,65 @@
+/// Recordings to come: single programmes, and programmes to record every time they are on.
+namespace bloodlive.schedule
+
+@derive(std.Json, Eq)
+pub struct Booking {
+    /// The channel's stream address, and its name for the list.
+    pub url: str
+    pub channel: str
+    pub title: str
+    pub start: i64
+    pub stop: i64
+    /// Made by a rule rather than by hand.
+    pub every: bool = false
+}
+
+/// "Every time `title` is on this channel."
+@derive(std.Json, Eq)
+pub struct Rule { pub url: str, pub channel: str, pub title: str }
+
+pub fn Booking.key(b: Booking) -> str { key(b.url, b.start) }
+pub fn key(url: str, start: i64) -> str { "$start|$url" }
+
+pub fn same_title(a: str, b: str) -> bool { bloodlive.text.lower(a.trim()) == bloodlive.text.lower(b.trim()) }
+
+/// The booking that covers the programme starting at `start`, if there is one.
+pub fn booked(list: Vec<Booking>, url: str, start: i64) -> Option<u64> {
+    for i in 0..list.len() { if list[i].start == start && list[i].url == url { return .Some(i) } }
+    .None
+}
+
+/// Adds what `rules` ask for from a fresh guide. `skipped` holds showings the viewer took off the list.
+pub fn expand(mut list: Vec<Booking>, rules: Vec<Rule>, skipped: Vec<str>, lib: bloodlive.m3u.Library, guide: bloodlive.epg.Guide, by_url: Map<str, u64>, now: i64) -> u64 {
+    let added: u64 = 0
+    for r in rules {
+        let .Some(ix) = by_url.lookup(r.url) else { continue }
+        let .Some(lane) = guide.lane(lib.channels[ix]) else { continue }
+        for p in guide.lanes[lane] {
+            if p.stop <= now || !same_title(p.title, r.title) { continue }
+            if booked(list, r.url, p.start).is_some() || skipped.contains(key(r.url, p.start)) { continue }
+            list.push(Booking { url: r.url.clone(), channel: r.channel.clone(), title: p.title.clone(), start: p.start, stop: p.stop, every: true })
+            added += 1
+        }
+    }
+    sort(mut list)
+    added
+}
+
+pub fn sort(mut list: Vec<Booking>) {
+    list.sort_by { a, b => if a.start < b.start { Ordering.Less } else if a.start > b.start { Ordering.Greater } else { Ordering.Equal } }
+}
+
+/// Whether it is time for `b`, with `lead` seconds before and `trail` after.
+pub fn Booking.due(b: Booking, now: i64, lead: i64, trail: i64) -> bool { now >= b.start - lead && now < b.stop + trail }
+
+/// A file name any system takes, without the ending.
+pub fn file_name(channel: str, title: str, at: i64) -> str {
+    let p = bloodlive.catchup.parts(at)
+    let raw = "${if title.is_empty() { channel.clone() } else { "$title, $channel" }} ${p.y}-${bloodlive.catchup.two(p.m)}-${bloodlive.catchup.two(p.d)} ${bloodlive.catchup.two(p.hh)}.${bloodlive.catchup.two(p.mm)}"
+    let out: str = ""
+    for c in raw.chars() {
+        let bad = c < 32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        if bad { out.push(" ") } else if out.len() < 160 { bloodlive.text.push_char(mut out, c) }
+    }
+    out.trim_bytes({ b => b == ' ' || b == '.' })
+}

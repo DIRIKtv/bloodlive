@@ -23,3 +23,10 @@ test "a refused login is an error, not an empty library" {
     let a = Account { server: "tv.example", user: "a", pass: "b" }
     assert (try parse(a, "", "{\"user_info\":{\"auth\":0}}")).is_err()
 }
+
+test "the account says when it ends and how many streams it allows" {
+    let s = status("{\"user_info\":{\"status\":\"Active\",\"exp_date\":\"1798761600\",\"active_cons\":\"1\",\"max_connections\":\"2\",\"is_trial\":\"0\"},\"server_info\":{\"timestamp_now\":1766836800,\"time_now\":\"2025-12-27 13:00:02\"}}") ?? Status {}
+    assert s.ends == 1798761600 && s.open == 1 && s.most == 2 && !s.trial
+    assert s.zone == 3600
+    assert status("[]").is_none()
+}

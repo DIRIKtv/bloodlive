@@ -12,7 +12,7 @@ test "a gzipped guide reads the same as a plain one" {
         std.sys.Fs.write("/plain", doc)?
         std.sys.Fs.write("/zip", std.compress.gzip.compress(doc))?
         for path in ["/plain", "/zip"] {
-            let g = read_guide(path, ["one"], 3600)
+            let g = read_guide(path, [bloodlive.epg.Key { name: "one" }], 3600, 1)
             assert g.lanes.len() == 1
             assert g.lanes[0][0].title == "Hello"
         }

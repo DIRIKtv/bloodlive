@@ -1,0 +1,26 @@
+namespace bloodlive.vod
+
+test "films join their categories" {
+    let s = parse("[{\"category_id\":\"3\",\"category_name\":\"Drama\"}]", "[{\"stream_id\":5,\"name\":\"EN - The Long Way (2021) 4K\",\"category_id\":\"3\",\"container_extension\":\"mkv\",\"rating\":7.4},{\"stream_id\":6,\"name\":\"Low Tide\"}]", false) ?? Shelf {}
+    assert s.titles.len() == 2
+    assert s.groups[s.titles[0].group].name == "Drama"
+    assert s.groups[s.titles[1].group].name == "Other"
+    assert s.titles[0].rating == "7.4"
+    s.tidy(true)
+    assert s.titles[0].name == "The Long Way (2021)"
+    assert s.titles[0].tag == "4K"
+    s.tidy(false)
+    assert s.titles[0].name == "EN - The Long Way (2021) 4K"
+    assert parse("", "{\"user_info\":{}}", false).is_none()
+}
+
+test "episodes are put in order, whichever way the seasons come" {
+    let text = "{\"info\":{\"plot\":\"A plot.\",\"releaseDate\":\"2019-04-01\"},\"episodes\":{\"2\":[{\"id\":\"9\",\"episode_num\":1,\"title\":\"Back\",\"season\":2}],\"1\":[{\"id\":\"8\",\"episode_num\":2,\"title\":\"\",\"season\":1},{\"id\":7,\"episode_num\":\"1\",\"title\":\"Start\",\"info\":{\"duration\":\"00:42:10\"}}]}}"
+    let d = detail("1", text) ?? Detail { id: "" }
+    assert d.about == "A plot." && d.year == "2019"
+    assert d.seasons.len() == 2 && d.seasons[0] == 1
+    assert d.episodes.len() == 3
+    assert d.episodes[0].id == "7" && d.episodes[0].seconds == 2530
+    assert d.episodes[1].name == "Episode 2"
+    assert d.episodes[2].season == 2
+}

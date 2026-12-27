@@ -1,0 +1,19 @@
+namespace bloodlive.tidy
+
+priv fn is(raw: str, name: str, tag: str) -> bool { let n = tidy(raw); n.name == name && n.tag == tag }
+
+test "country prefixes, badges and ornaments go, the name stays" {
+    assert is("US| ESPN ᴴᴰ", "ESPN", "HD")
+    assert is("|UK| Sky Sports Main Event FHD", "Sky Sports Main Event", "FHD")
+    assert is("[DE] Das Erste (HD)", "Das Erste", "HD")
+    assert is("FR - TF1 4K HEVC", "TF1", "4K")
+    assert is("VIP | US | HBO ᵁᴴᴰ", "HBO", "4K")
+    assert is("##### NEWS #####", "NEWS", "")
+    assert is("★ Cinema One ★", "Cinema One", "")
+    assert is("UK: BBC One 1080p 50FPS", "BBC One", "FHD")
+}
+
+test "ordinary names are left alone" {
+    for s in ["BBC One", "Spider-Man", "CNN: Tonight", "A - Z Kids", "4K", "Local 12", "Télé 2", "HD", "E! Entertainment", "Rai 1"] { assert is(s, s, "") }
+    assert is("####", "####", "")
+}

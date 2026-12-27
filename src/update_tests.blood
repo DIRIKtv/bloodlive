@@ -1,0 +1,28 @@
+namespace bloodlive.update
+
+test "versions are compared by number" {
+    assert newer("0.10.0", "0.9.9")
+    assert newer("1.0", "0.9.9")
+    assert !newer("0.2.1", "0.2.1")
+    assert !newer("0.2.0", "0.2.1")
+}
+
+test "a release needs an archive for this system and its checksums" {
+    let end = archive_end()
+    let one = "{\"name\":\"BloodLive-0.4.0$end\",\"browser_download_url\":\"https://x/a\"}"
+    let sums = "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://x/s\"}"
+    let r = parse("{\"tag_name\":\"v0.4.0\",\"body\":\"### Added\\n- **Thing**\",\"assets\":[$one,$sums]}")
+    assert r.is_some()
+    if r is .Some(x) { assert x.version == "0.4.0" && x.url == "https://x/a" && x.sums == "https://x/s" }
+    assert parse("{\"tag_name\":\"v0.4.0\",\"assets\":[$one]}").is_none()
+    assert parse("{\"message\":\"Not Found\"}").is_none()
+    assert plain_notes("### Added\n\n- **Thing** is `new`\n").len() == 2
+}
+
+test "checksums are matched by exact file name" {
+    let sum = digest(b"abc")
+    assert sum == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sum_of("$sum  a.zip\n", "a.zip") == sum
+    assert sum_of("$sum *a.zip\n", "a.zip") == sum
+    assert sum_of("$sum  extra-a.zip\n", "a.zip") == ""
+}

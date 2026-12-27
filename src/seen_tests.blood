@@ -1,0 +1,26 @@
+namespace bloodlive.seen
+
+priv fn film(id: str, pos: i64, at: i64) -> Seen { Seen { kind: "film", source: 1, id: id.clone(), title: "x", pos, length: 6000, at } }
+
+test "a film starts again near where it was left, and from the top when it was finished" {
+    let l = Log {}
+    l.note(film("1", 1200, 10))
+    l.note(film("2", 5950, 20))
+    assert l.resume("film", 1, "1") == 1195
+    assert l.resume("film", 1, "2") == 0 && l.list[0].done
+    assert l.resume("film", 2, "1") == 0
+    l.note(film("1", 1500, 30))
+    assert l.list.len() == 2 && l.list[0].id == "1" && l.list[0].pos == 1500
+}
+
+test "the least reliable channel is listed first" {
+    let r = bloodlive.health.Record {}
+    r.opened("a", "A", 1)
+    r.opened("a", "A", 2)
+    r.stalled("a", "A", 2)
+    r.opened("b", "B", 3)
+    r.failed("b", "B", 3)
+    r.opened("c", "C", 4)
+    let w = r.worst()
+    assert w.len() == 2 && r.list[w[0]].name == "B"
+}

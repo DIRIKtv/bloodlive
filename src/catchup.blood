@@ -1,0 +1,82 @@
+/// Addresses of programmes that already aired, from the marks a playlist or provider gives.
+namespace bloodlive.catchup
+
+/// A moment split for file names: year, month, day, hour, minute, second.
+@derive(Copy)
+pub struct Parts { pub y: i64, pub m: i64, pub d: i64, pub hh: i64, pub mm: i64, pub ss: i64 }
+
+/// The calendar date and time of `at`, seconds since 1970.
+pub fn parts(at: i64) -> Parts {
+    let days = if at >= 0 { at / 86400 } else { (at - 86399) / 86400 }
+    let sec = at - days * 86400
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    Parts { y: yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, d: doy - (153 * mp + 2) / 5 + 1, hh: sec / 3600, mm: sec / 60 % 60, ss: sec % 60 }
+}
+
+pub fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "2026-12-27:18-05", as Xtream's archive wants it.
+pub fn stamp(at: i64) -> str { let p = parts(at); "${p.y}-${two(p.m)}-${two(p.d)}:${two(p.hh)}-${two(p.mm)}" }
+
+/// Fills a `catchup-source` pattern. Both `{name}` and `${name}` are in use.
+pub fn fill(pattern: str, start: i64, stop: i64, now: i64) -> str {
+    let p = parts(start)
+    let out = pattern.clone()
+    let pairs: [(str, str); 15] = [
+        ("utcend", "$stop"), ("utc", "$start"), ("start", "$start"), ("end", "$stop"), ("lutc", "$now"), ("now", "$now"), ("timestamp", "$now")
+        ("duration", "${stop - start}"), ("offset", "${now - start}"), ("Y", "${p.y}"), ("m", two(p.m)), ("d", two(p.d)), ("H", two(p.hh)), ("M", two(p.mm)), ("S", two(p.ss))
+    ]
+    for (key, value) in pairs {
+        out = swap(out, key, value)
+    }
+    // This one asks for minutes.
+    swap(out, "duration:60", "${(stop - start) / 60}")
+}
+
+priv fn swap(s: str, key: str, value: str) -> str {
+    let brace = "{"
+    brace.push(key)
+    brace.push("}")
+    let dollar = "$$"
+    dollar.push(brace)
+    s.replace(dollar, value).replace(brace, value)
+}
+
+priv fn last_slash(s: str) -> u64 { s.rfind("/") ?? 0 }
+
+/// The address of `start..stop` on `c`, or "" when the channel keeps no archive. `zone` is the
+/// provider's clock against UTC, in seconds.
+pub fn url(c: bloodlive.m3u.Channel, start: i64, stop: i64, now: i64, zone: i64) -> str {
+    if c.days == 0 { return "" }
+    match c.catchup {
+        "append" => "${c.url}${fill(c.pattern, start, stop, now)}"
+        "shift" => "${c.url}${if c.url.contains("?") { "&" } else { "?" }}utc=$start&lutc=$now"
+        "flussonic" | "fs" => {
+            let cut = last_slash(c.url)
+            let ends = if c.url.contains("m3u8") { "m3u8" } else { "ts" }
+            let q = c.url.find("?") ?? c.url.len()
+            "${c.url[0..cut]}/timeshift_abs-$start.$ends${c.url[q..c.url.len()]}"
+        }
+        "xc" => {
+            // http://host/live/user/pass/id.ts, with or without "live".
+            let cut = last_slash(c.url)
+            let file = c.url[cut + 1..c.url.len()].clone()
+            let dot = file.find(".") ?? file.len()
+            let pass = c.url[0..cut].clone()
+            let a = last_slash(pass)
+            let user = pass[0..a].clone()
+            let b = last_slash(user)
+            if a == 0 || b == 0 { return "" }
+            let root = user[0..b].clone()
+            if root.ends_with("/live") { root = root[0..root.len() - 5].clone() }
+            "$root/timeshift/${user[b + 1..user.len()]}/${pass[a + 1..pass.len()]}/${(stop - start + 59) / 60}/${stamp(start + zone)}/${file[0..dot]}.ts"
+        }
+        _ => if c.pattern.is_empty() { "${c.url}${if c.url.contains("?") { "&" } else { "?" }}utc=$start&lutc=$now" } else { fill(c.pattern, start, stop, now) }
+    }
+}

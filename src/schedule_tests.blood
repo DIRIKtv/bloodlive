@@ -1,0 +1,25 @@
+namespace bloodlive.schedule
+
+test "a rule books every showing once and respects the ones taken off" {
+    let lib = bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",One\nhttp://a/1\n")
+    let guide = bloodlive.epg.Guide {}
+    guide.index.insert("a", 0)
+    guide.lanes.push([])
+    for i in 0..4i64 {
+        guide.lanes[0].push(bloodlive.epg.Programme { start: 1000 + i * 100, stop: 1100 + i * 100, title: if i % 2 == 0 { "The Night Shift" } else { "Other" } })
+    }
+    let by: Map<str, u64> = Map.new()
+    by.insert("http://a/1", 0)
+    let rules: Vec<Rule> = [Rule { url: "http://a/1", channel: "One", title: "the night shift " }]
+    let list: Vec<Booking> = []
+    assert expand(mut list, rules, [], lib, guide, by, 900) == 2
+    assert expand(mut list, rules, [], lib, guide, by, 900) == 0
+    let fresh: Vec<Booking> = []
+    assert expand(mut fresh, rules, [key("http://a/1", 1000)], lib, guide, by, 900) == 1
+    assert fresh[0].start == 1200
+    assert list[0].due(950, 60, 0) && !list[0].due(930, 60, 0) && list[0].due(1150, 0, 60) && !list[0].due(1170, 0, 60)
+}
+
+test "file names drop what a disk refuses" {
+    assert file_name("BBC: One/Two", "What? \"Now\"", 1766836800) == "What   Now , BBC  One Two 2025-12-27 12.00"
+}

@@ -11,6 +11,32 @@ pub struct Channel {
     pub agent: str = ""
     pub referer: str = ""
     pub group: u64 = 0
+    /// The name exactly as the list has it. The guide is matched by it.
+    pub raw: str = ""
+    /// "HD" and the like, when names are cleaned up.
+    pub tag: str = ""
+    /// How many days of past programmes the provider keeps, and how to ask for them.
+    pub days: u64 = 0
+    pub catchup: str = ""
+    pub pattern: str = ""
+}
+
+/// The name the list gave, whatever is shown.
+pub fn Channel.listed(c: Channel) -> str { if c.raw.is_empty() { c.name.clone() } else { c.raw.clone() } }
+
+/// Shows cleaned names with a quality badge, or the list's own.
+pub fn Library.tidy(mut lib: Library, on: bool) {
+    for c in mut lib.channels {
+        if c.raw.is_empty() { c.raw = c.name.clone() }
+        if on {
+            let n = bloodlive.tidy.tidy(c.raw)
+            c.name = n.name
+            c.tag = n.tag
+        } else {
+            c.name = c.raw.clone()
+            c.tag = ""
+        }
+    }
 }
 
 pub struct Group { pub name: str, pub count: u64 = 0 }
@@ -97,6 +123,14 @@ pub fn parse(text: str) -> Library {
             if next.name.is_empty() { next.name = attr(line, "tvg-name") }
             next.logo = attr(line, "tvg-logo")
             next.tvg = attr(line, "tvg-id")
+            next.catchup = attr(line, "catchup")
+            if next.catchup.is_empty() { next.catchup = attr(line, "catchup-type") }
+            next.pattern = attr(line, "catchup-source")
+            let days = attr(line, "catchup-days")
+            if days.is_empty() { days = attr(line, "tvg-rec") }
+            if days.is_empty() { days = attr(line, "timeshift") }
+            next.days = days.parse_u64() ?? if next.catchup.is_empty() { 0 } else { 7 }
+            if next.catchup.is_empty() && next.days > 0 { next.catchup = "shift" }
             let g = attr(line, "group-title")
             if !g.is_empty() { group = g }
         } else if line.starts_with("#EXTGRP:") {

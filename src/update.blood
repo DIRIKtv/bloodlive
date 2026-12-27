@@ -1,0 +1,75 @@
+/// New versions of the app, from its GitHub releases. A download is only used when it matches the
+/// checksum published beside it.
+namespace bloodlive.update
+
+pub const RELEASES: str = "https://api.github.com/repos/DIRIKtv/bloodlive/releases/latest"
+
+pub struct Release { pub version: str, pub notes: str, pub file: str, pub url: str, pub sums: str }
+
+/// "1.10.0" is newer than "1.9.2".
+pub fn newer(a: str, b: str) -> bool {
+    let x = numbers(a)
+    let y = numbers(b)
+    for i in 0..3u64 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+priv fn numbers(v: str) -> [u64; 3] {
+    let out: [u64; 3] = [0, 0, 0]
+    let i: u64 = 0
+    for part in v.split(".") { if i < 3 { out[i] = part.parse_u64() ?? 0; i += 1 } }
+    out
+}
+
+/// The ending of this system's archive.
+pub fn archive_end() -> str {
+    match std.os.target() { .Windows => "-windows-x86_64.zip", .Linux => "-linux-x86_64.tar.gz", _ => "-macos-arm64.zip" }
+}
+
+pub fn parse(text: str) -> Option<Release> {
+    let .Ok(v) = try std.json.Value.parse(text) else { return .None }
+    let tag = bloodlive.xtream.field(v, "tag_name")
+    let .Some(files) = v.get_view("assets") else { return .None }
+    let out = Release { version: if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() }, notes: bloodlive.xtream.field(v, "body"), file: "", url: "", sums: "" }
+    for i in 0..files.len() {
+        let .Some(f) = files.at_view(i) else { break }
+        let name = bloodlive.xtream.field(f, "name")
+        let url = bloodlive.xtream.field(f, "browser_download_url")
+        if name.ends_with(archive_end()) { out.file = name; out.url = url } else if name == "SHA256SUMS.txt" { out.sums = url }
+    }
+    if out.version.is_empty() || out.url.is_empty() || out.sums.is_empty() { return .None }
+    .Some(out)
+}
+
+/// The checksum for `file` in a "digest  name" list.
+pub fn sum_of(list: str, file: str) -> str {
+    for line in list.split("\n") {
+        let t = line.trim()
+        if t.len() > 66 && t.ends_with(file) {
+            // Exactly this name, after two spaces, or a space and a star.
+            if t[64..t.len()].trim_bytes({ b => b == ' ' || b == '*' }) == file { return bloodlive.text.lower(t[0..64].clone()) }
+        }
+    }
+    ""
+}
+
+pub fn digest(bytes: [u8]) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(bytes)
+    let d = h.finish()
+    let hex = "0123456789abcdef"
+    let out: str = ""
+    for b in d { out.push_byte(hex.byte((b / 16).to_u64()) & 127); out.push_byte(hex.byte((b % 16).to_u64()) & 127) }
+    out
+}
+
+/// What the notes say, without Markdown marks, for a plain text box.
+pub fn plain_notes(notes: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in notes.split("\n") {
+        let t = line.trim().replace("**", "").replace("`", "")
+        if t.is_empty() { continue }
+        if t.starts_with("#") { out.push(t.trim_bytes({ b => b == '#' || b == ' ' })) } else { out.push(t.clone()) }
+    }
+    out
+}

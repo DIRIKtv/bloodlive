@@ -5,7 +5,7 @@ namespace bloodlive.work
 pub enum Job {
     /// Loads a source's channels. `fresh` skips a copy that is recent enough.
     Library { source: bloodlive.store.Source, fresh: bool }
-    Guide { source: u64, url: str, keys: Vec<str>, now: i64, fresh: bool }
+    Guide { source: u64, url: str, keys: Vec<bloodlive.epg.Key>, now: i64, days: u64, fresh: bool }
     Pick
 }
 
@@ -103,8 +103,8 @@ priv fn library(d: str, s: bloodlive.store.Source, fresh: bool) -> Done needs { 
 }
 
 /// Reads a guide file, gzipped or not, a piece at a time.
-pub fn read_guide(path: str, keys: Vec<str>, now: i64) -> bloodlive.epg.Guide needs { std.sys.Fs } {
-    let r = bloodlive.epg.Reader.new(keys, now - 14400, now + 86400)
+pub fn read_guide(path: str, keys: Vec<bloodlive.epg.Key>, now: i64, days: u64) -> bloodlive.epg.Guide needs { std.sys.Fs } {
+    let r = bloodlive.epg.Reader.new(keys, now, now + days.to_i64() * 86400)
     let .Ok(raw) = try std.sys.Fs.read(path) else { return bloodlive.epg.Guide {} }
     let zipped = raw.len() > 2 && raw[0] == 31 && raw[1] == 139
     let unzip = std.compress.gzip.Decoder.new()
@@ -184,10 +184,10 @@ pub fn run(cache: str, jobs: std.sync.Channel<Job>, out: std.sync.Sink<Done>) ne
         let .Ok(job) = try jobs.recv() else { return }
         let done: Done = match job {
             .Library { source, fresh } => library(cache, source, fresh)
-            .Guide { source, url, keys, now, fresh } => {
+            .Guide { source, url, keys, now, days, fresh } => {
                 let path = std.path.join(cache, "guide-${bloodlive.text.hash(url)}")
                 let why = refresh(url, path, 512 * MB, GUIDE_AGE, fresh)
-                let guide = read_guide(path, keys, now)
+                let guide = read_guide(path, keys, now, days)
                 let failed = guide.is_empty() && !why.is_empty()
                 .Guide { source, guide, failed }
             }
