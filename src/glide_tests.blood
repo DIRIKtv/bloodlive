@@ -1,0 +1,26 @@
+namespace bloodlive
+
+test "a notch is paid out in full, in whole pixels, easing off" {
+    let g = Glide {}
+    g.push(96.0, 1.0)
+    let sum: f32 = 0.0
+    let first: f32 = 0.0
+    let frames: u64 = 0
+    for i in 1..120u64 {
+        let d = g.step(1.0 + i.to_f64() / 60.0, 1.5)
+        assert std.f32.abs(d * 1.5 - std.f32.round(d * 1.5)) < 0.001 && d >= 0.0
+        if i == 1 { first = d }
+        if d > 0.0 { frames = i }
+        sum += d
+    }
+    assert std.f32.abs(sum - 96.0) < 0.01 && !g.moving()
+    assert first > 10.0 && first < 40.0 && frames > 12 && frames < 45
+}
+
+test "turning the wheel back takes effect at once" {
+    let g = Glide {}
+    g.push(900.0, 1.0)
+    let _ = g.step(1.016, 1.0)
+    g.push(-96.0, 1.02)
+    assert g.step(1.04, 1.0) < 0.0 && g.left < 0.0
+}

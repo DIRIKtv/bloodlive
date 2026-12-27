@@ -1,0 +1,57 @@
+/// Mouse wheels move in notches. A page that jumped with each one would be hard to follow, so what
+/// the wheel asks for is paid out over the next frames, quickly at first and then easing to a stop.
+namespace bloodlive
+
+pub struct Glide {
+    /// Points still to go, and what was paid out but is less than a pixel.
+    pub left: f32 = 0.0
+    priv owed: f32 = 0.0
+    priv at: f64 = 0.0
+}
+
+/// About two thirds of the way is covered in this many seconds.
+const EASE: f64 = 0.075
+
+pub fn Glide.moving(g: Glide) -> bool { g.left != 0.0 || g.owed != 0.0 }
+
+/// The wheel asked for `by` more points at time `t`.
+pub fn Glide.push(mut g: Glide, by: f32, t: f64) {
+    if !g.moving() { g.at = t }
+    // Turning the wheel back stops the page at once instead of working off the old way first.
+    if g.left * by < 0.0 { g.left = 0.0; g.owed = 0.0 }
+    g.left = bloodlive.glide_most(g.left + by)
+}
+
+pub fn Glide.stop(mut g: Glide) { g.left = 0.0; g.owed = 0.0 }
+
+fn glide_most(x: f32) -> f32 { std.num.clamp(x, -6000.0, 6000.0) }
+
+/// How far to move the page now. Always whole pixels, so letters stay sharp on the way.
+pub fn Glide.step(mut g: Glide, t: f64, scale: f32) -> f32 {
+    if !g.moving() { return 0.0 }
+    // A frame that came late does not make the page leap.
+    let dt = std.num.clamp(t - g.at, 0.0, 0.05)
+    g.at = t
+    let pay = g.left * (1.0 - std.f64.exp(0.0 - dt / EASE)).to_f32()
+    g.left -= pay
+    g.owed += pay
+    let k = if scale > 0.0 { scale } else { 1.0 }
+    if std.f32.abs(g.left) * k < 0.5 {
+        let last = std.f32.round((g.owed + g.left) * k) / k
+        g.stop()
+        return last
+    }
+    let whole = std.f32.trunc(g.owed * k) / k
+    g.owed -= whole
+    whole
+}
+
+/// Points to scroll for a wheel message of `by`. The ui counts a notch as 24 points on Windows and
+/// Linux and 40 on a Mac, where browsers move about 100. Small steps are a touchpad's, sent as they are.
+pub fn notch(by: f32) -> f32 {
+    match std.os.target() {
+        .Windows => by * 4.0
+        .Linux => if std.f32.abs(by) >= 20.0 { by * 4.0 } else { by }
+        _ => by * 2.4
+    }
+}

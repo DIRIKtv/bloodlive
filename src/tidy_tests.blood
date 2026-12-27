@@ -16,6 +16,8 @@ test "country prefixes, badges and ornaments go, the name stays" {
 test "ordinary names are left alone" {
     for s in ["BBC One", "Spider-Man", "CNN: Tonight", "A - Z Kids", "4K", "Local 12", "Télé 2", "HD", "E! Entertainment", "Rai 1"] { assert is(s, s, "") }
     assert is("####", "####", "")
+    // A letter of two bytes where the search for a prefix stops.
+    for s in ["Pokémoné", "Les Misérables", "Amélié: Été", "Ünïcödé Ölé", "日本のドラマ", "Señorité"] { assert is(s, s, "") }
 }
 
 test "categories keep their country and stop shouting" {

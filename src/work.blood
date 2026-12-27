@@ -9,7 +9,7 @@ pub enum Job {
     Pick
     /// What the provider says about a login: days left, streams in use.
     Account { source: bloodlive.store.Source }
-    Titles { source: bloodlive.store.Source, series: bool, fresh: bool }
+    Titles { source: bloodlive.store.Source, series: bool, fresh: bool, neat: bool }
     Detail { source: bloodlive.store.Source, series: bool, id: str }
     /// Asks for a folder; `use_for` comes back with the answer.
     Folder { title: str, use_for: str }
@@ -227,7 +227,7 @@ priv fn ask_now(cache: str, url: str) -> str needs { std.sys.Process, std.sys.Fs
     text
 }
 
-priv fn titles(cache: str, s: bloodlive.store.Source, series: bool, fresh: bool) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+priv fn titles(cache: str, s: bloodlive.store.Source, series: bool, fresh: bool, neat: bool) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let a = account_of(s)
     let what = if series { "series" } else { "films" }
     let list = std.path.join(cache, "$what-${bloodlive.text.hash("${s.url}|${s.user}|${s.pass}")}")
@@ -235,7 +235,11 @@ priv fn titles(cache: str, s: bloodlive.store.Source, series: bool, fresh: bool)
     let _ = refresh(bloodlive.xtream.action_url(a, if series { "get_series_categories" } else { "get_vod_categories" }), cats, 32 * MB, LIST_AGE, fresh)
     let why = refresh(bloodlive.xtream.action_url(a, if series { "get_series" } else { "get_vod_streams" }), list, 512 * MB, LIST_AGE, fresh)
     match move bloodlive.vod.parse(read_text(cats), read_text(list), series) {
-        .Some(shelf) => .Titles { source: s.id, series, shelf, why: if shelf.titles.is_empty() { "This provider lists no $what." } else { "" } }
+        .Some(shelf) => {
+            // A hundred thousand names take a while to read, so it is done here and not between two frames.
+            shelf.tidy(neat)
+            .Titles { source: s.id, series, why: if shelf.titles.is_empty() { "This provider lists no $what." } else { "" }, shelf }
+        }
         .None => {
             let _ = try std.sys.Fs.remove(list)
             .Titles { source: s.id, series, shelf: bloodlive.vod.Shelf {}, why: if why.is_empty() { "This provider did not send a list." } else { why } }
@@ -301,7 +305,7 @@ pub fn run(cache: str, at: bloodlive.native.Places, jobs: std.sync.Channel<Job>,
             }
             .Pick => .Picked { path: bloodlive.native.pick(bloodlive.native.PLAYLIST) }
             .Account { source } => .Account { source: source.id, status: bloodlive.xtream.status(ask_now(cache, bloodlive.xtream.account_url(account_of(source)))) }
-            .Titles { source, series, fresh } => titles(cache, source, series, fresh)
+            .Titles { source, series, fresh, neat } => titles(cache, source, series, fresh, neat)
             .Detail { source, series, id } => {
                 let what = if series { "get_series_info&series_id=" } else { "get_vod_info&vod_id=" }
                 .Detail { detail: bloodlive.vod.detail(id, ask_now(cache, "${bloodlive.xtream.action_url(account_of(source), what)}$id")), id }

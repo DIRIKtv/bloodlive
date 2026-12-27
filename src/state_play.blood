@@ -444,12 +444,13 @@ pub fn State.want_titles(mut s: State) {
     for k in 0..2u64 {
         if s.vod_at[k] == 1 || s.vod_at[k] == 2 { continue }
         s.vod_at[k] = 1
-        if s.source_now() is .Some(source) { s.todo.push(.Job(.Titles { source, series: k == 1, fresh: s.renew })) }
+        if s.source_now() is .Some(source) { s.todo.push(.Job(.Titles { source, series: k == 1, fresh: s.renew, neat: s.cfg.tidy })) }
     }
 }
 
 pub fn State.take_titles(mut s: State, series: bool, move shelf: bloodlive.vod.Shelf, why: str) {
-    shelf.tidy(s.cfg.tidy)
+    // Already done, unless the setting was changed in the meantime.
+    if shelf.neat != s.cfg.tidy { shelf.tidy(s.cfg.tidy) }
     let k: u64 = if series { 1 } else { 0 }
     s.vod_at[k] = if shelf.titles.is_empty() { 3 } else { 2 }
     if series { s.shows = move shelf } else { s.films = move shelf }

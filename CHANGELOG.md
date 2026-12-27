@@ -4,6 +4,19 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-27
+
+### Fixed
+
+- On demand no longer closes the app. Film and series titles with accented or non-Latin letters in certain places made it crash as soon as the list arrived.
+
+### Changed
+
+- **Smooth scrolling on every page.** The mouse wheel now glides at your screen's full speed and eases to a stop, instead of jumping with each notch, and one notch moves about as far as it does in a browser. With "Reduce motion" on, pages still move at once.
+- Scrolling no longer drops to a low frame rate when the mouse itself stays still.
+- Very long film and series lists open without a pause.
+- Posters and logos you fly past are not downloaded, so the ones you stop at show up sooner.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added
@@ -75,6 +88,7 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.3.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.1
 [0.3.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.0
 [0.2.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.1
 [0.2.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.0

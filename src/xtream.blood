@@ -69,7 +69,7 @@ pub fn status(text: str) -> Option<Status> {
         // "2026-12-27 19:05:11" beside the same moment in UTC.
         let local = field(s, "time_now")
         let at = field(s, "timestamp_now").parse_i64() ?? 0
-        if local.len() >= 19 && at > 0 {
+        if local.len() >= 19 && local.is_ascii() && at > 0 {
             let digits = "${local[0..4]}${local[5..7]}${local[8..10]}${local[11..13]}${local[14..16]}${local[17..19]}"
             if bloodlive.epg.when(digits) is .Some(t) {
                 // To the quarter hour, since the two may be read a moment apart.

@@ -13,7 +13,12 @@ pub struct Title {
     pub rating: str = ""
 }
 
-pub struct Shelf { pub titles: Vec<Title> = [], pub groups: Vec<bloodlive.m3u.Group> = [] }
+pub struct Shelf {
+    pub titles: Vec<Title> = []
+    pub groups: Vec<bloodlive.m3u.Group> = []
+    /// Whether the names are the cleaned ones.
+    pub neat: bool = false
+}
 
 pub struct Episode {
     pub id: str
@@ -37,6 +42,7 @@ pub struct Detail {
 }
 
 pub fn Shelf.tidy(mut s: Shelf, on: bool) {
+    s.neat = on
     for t in mut s.titles {
         if on {
             let n = bloodlive.tidy.tidy(t.raw)
@@ -122,7 +128,8 @@ pub fn detail(id: str, text: str) -> Option<Detail> {
         out.genre = first(info, ["genre"])
         out.seconds = seconds(info)
         let date = first(info, ["releaseDate", "releasedate", "release_date", "year"])
-        if date.len() >= 4 { if (date[0..4].parse_u64() ?? 0) > 0 { out.year = date[0..4].clone() } }
+        let year = bloodlive.text.head(date, 4)
+        if year.len() == 4 && (year.parse_u64() ?? 0) > 0 { out.year = year }
     }
     if v.get_view("episodes") is .Some(eps) {
         // Seasons by number, or, from some panels, a plain list of seasons.

@@ -72,8 +72,10 @@ priv fn after_prefix(s: str) -> u64 {
     let at = from
     while at < s.len() && at < from + 8 && s.byte(at) != '|' && s.byte(at) != ']' && s.byte(at) != ')' && s.byte(at) != ':' && s.byte(at) != '-' { at += 1 }
     if at >= s.len() || at == from { return 0 }
-    let word = s[from..at].trim()
     let sep = s.byte(at)
+    // Too long for a prefix. This may be the middle of a letter, where text cannot be cut.
+    if sep != '|' && sep != ']' && sep != ')' && sep != ':' && sep != '-' { return 0 }
+    let word = s[from..at].trim()
     // A bar is only ever a prefix. The others also occur in names, so the word must be a code.
     if sep == '|' { return if bloodlive.text.upper(word) == word && word.len() <= 5 { at + 1 } else { 0 } }
     if !is_code(word) { return 0 }

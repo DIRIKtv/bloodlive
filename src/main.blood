@@ -77,13 +77,13 @@ priv fn pose(mut s: State, name: str) {
 
 /// One line a second about what plays, for finding out what went wrong: `bloodlive --trace 2> log.txt`.
 /// Addresses stay out of it, since they carry logins.
-priv fn trace(s: State, r: Reel) needs { std.sys.Stdio } {
+priv fn trace(s: State, mut r: Reel) needs { std.sys.Stdio } {
     let whole: fn(f64) -> i64 = { x => (x * 10.0).to_i64() }
     let tiles: str = ""
     for sc in r.screens { tiles.push(" ${sc.p.phase}/${sc.p.video_h}") }
     let recs: str = ""
     for x in s.recs { recs.push(" ${x.bytes / 1000}KB${if x.inline { "-inline" } else { "" }}") }
-    std.sys.Stdio.eprintln("t=${whole(s.t)} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating}")
+    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating}")
 }
 
 /// Puts a theme's typeface in the slots the pages write with.
@@ -169,11 +169,13 @@ priv fn on_screen(s: State) -> Vec<str> {
 }
 
 /// Asks for logos that just came into view, and drops the longest unseen when there are many.
-priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>, tick: u64) needs { ui.WindowHost } {
+priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>, tick: u64, passing: bool) needs { ui.WindowHost } {
     let list = on_screen(s)
     for url in list {
         if !url.starts_with("http") && !url.starts_with("poster|http") { continue }
         let fresh = !s.logos.contains(url)
+        // Pictures that fly past are not worth fetching; the ones it stops at are.
+        if fresh && passing { continue }
         let at = s.logos.ensure(url.clone(), Logo { image: ui.ImageId.none() })
         s.logos.with_value_mut(at) { mut g => g.used = tick }
         if fresh { let _ = urls.try_send(url.clone()) }
@@ -239,8 +241,15 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, H
 }
 
 /// Builds the page if it changed and puts it on the screen.
-priv fn show(mut sh: ui.Window, mut w: ui.Scene<Msg>, s: State, moved: bool) needs { ui.WindowHost } {
+priv fn show(mut sh: ui.Window, mut w: ui.Scene<Msg>, s: State, moved: bool, mut r: Reel) needs { ui.WindowHost } {
+    let began = std.perf.now_ns()
     let kind = w.step_host_with(s, mut sh, bloodlive.view.draw)
+    r.work = std.num.max(r.work, (std.perf.now_ns() - began).to_f64() / 1_000_000.0)
+    if !(kind is ui.engine.FrameKind.Idle) || moved {
+        r.frames += 1
+        if r.shown_at > 0 { r.gap = std.num.max(r.gap, (began - r.shown_at).to_f64() / 1_000_000.0) }
+        r.shown_at = began
+    }
     if !(kind is ui.engine.FrameKind.Idle) {
         let _ = sh.present(mut w, kind, w.wants_frame())
     } else if moved {
@@ -296,7 +305,7 @@ priv fn draw_parked(raw: u64, ev: Option<ui.engine.HostEvent>) -> u64 needs { ui
     }
     let moved = advance(mut k.sh, mut k.w, mut k.s, mut k.p, mut k.r)
     wind(mut k.w, mut k.s)
-    show(mut k.sh, mut k.w, k.s, moved)
+    show(mut k.sh, mut k.w, k.s, moved, mut k.r)
     std.hot.box_put<Parked>(raw, move k)
     1
 }
@@ -325,6 +334,9 @@ shareable extern service Hooks {
     @c_symbol("bloodlive_timer") fn timer() -> std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>
     @c_symbol("bloodlive_press") fn press() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>
 }
+
+/// The parts of a scroll message that only a trackpad fills in.
+const TRACKPAD: u32 = 0x007F0000
 
 /// Waits for input with everything parked in `raw`, then hands each event to the page. False once
 /// the window should close.
@@ -363,7 +375,28 @@ priv fn listen(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: blo
             w.invalidate()
             continue
         }
-        if !sh.route_event_with(ev[i], mut w, mut s, bloodlive.view.draw, bloodlive.on) { return false }
+        let e = ev[i]
+        if e.kind == ui.engine.EV_DOWN || e.kind == ui.engine.EV_KEY { r.glide.stop() }
+        if e.kind == ui.engine.EV_DOWN || e.kind == ui.engine.EV_MOVE {
+            r.mouse_x = e.a.to_f32() / 16.0
+            r.mouse_y = e.b.to_f32() / 16.0
+        }
+        if e.kind == ui.engine.EV_SCROLL {
+            s.stirred = s.t
+            // A Mac's trackpad already moves smoothly by itself and says so.
+            if e.mods & TRACKPAD == 0 {
+                let by = bloodlive.notch(0.0 - e.b.to_f32() / 16.0)
+                if s.cfg.calm { w.input_with(mut s, ui.Input.Wheel { x: r.mouse_x, y: r.mouse_y, dy: by, precise: true }, bloodlive.view.draw, bloodlive.on) } else {
+                    // What was scrolled keeps scrolling when the pointer goes elsewhere meanwhile.
+                    r.wheel_x = r.mouse_x
+                    r.wheel_y = r.mouse_y
+                    r.glide.push(by, s.t)
+                }
+                continue
+            }
+            r.glide.stop()
+        }
+        if !sh.route_event_with(e, mut w, mut s, bloodlive.view.draw, bloodlive.on) { return false }
     }
     true
 }
@@ -523,8 +556,10 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             w.invalidate()
         }
 
-        // What the workers finished.
-        while true {
+        // What the workers finished. A few pictures a frame, so that a page full of them does not
+        // hold the frame up.
+        let pictures: u64 = 0
+        while pictures < 4 {
             let .Ok(item) = done.try_recv() else { break }
             match move item {
                 .Library { source, lib, note } => if source == s.cfg.active {
@@ -562,6 +597,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 .Logo { url, rgba, w: lw, h: lh, dark } => {
                     let image = if rgba.len() > 0 { sh.upload_image(rgba.view_of(), lw, lh) } else { ui.ImageId.none() }
                     s.logos.insert(url, Logo { image, w: lw.to_f32(), h: lh.to_f32(), ready: true, used: tick, dark })
+                    pictures += 1
                 }
                 .Account { source, status } => if source == s.cfg.active {
                     s.counted = s.ours()
@@ -615,7 +651,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if now / 30 != minute { minute = now / 30; w.invalidate() }
         if s.t - upkeep.second > 1.0 {
             upkeep.second = s.t
-            if tracing { trace(s, r) }
+            if tracing { trace(s, mut r); r.frames = 0; r.gap = 0.0; r.work = 0.0 }
             s.keep_time()
             if s.recs.len() > 0 { w.invalidate() }
             let awake = (s.recs.len() > 0 || (s.on_air() && s.phase == .Playing && !s.paused), s.on_air() && s.phase == .Playing && !s.paused)
@@ -654,14 +690,14 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             w.invalidate()
         }
 
-        want_logos(mut s, mut sh, urls, tick)
+        want_logos(mut s, mut sh, urls, tick, std.f32.abs(r.glide.left) > 700.0)
 
         wind(mut w, mut s)
         let lively = lively(s)
-        let busy = lively || s.sparks.len() > 0 || s.phase == .Playing || w.wants_frame()
+        let busy = lively || s.sparks.len() > 0 || s.phase == .Playing || w.wants_frame() || r.glide.moving()
         // With nobody at the controls only slow, decorative movement is left, and thirty frames a
         // second are enough for it.
-        let resting = !lively && s.sparks.is_empty() && s.phase != .Playing && s.t - s.stirred > 1.5
+        let resting = !lively && s.sparks.is_empty() && s.phase != .Playing && !r.glide.moving() && s.t - s.stirred > 1.5
         if resting && !shot { std.time.sleep(std.time.millis(28)) }
         for i in 0..16u64 { ev[i].kind = 0 }
         // The built-in offscreen mode types a test script, so pictures do not listen to it.
@@ -698,6 +734,9 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             if e.kind == ui.engine.EV_KEY { s.stirred = s.t }
         }
 
+        let by = r.glide.step(s.t, if w.vp().w > 0.0 { sh.pixel_size().w.to_f32() / w.vp().w } else { 1.0 })
+        if by != 0.0 { w.input_with(mut s, ui.Input.Wheel { x: r.wheel_x, y: r.wheel_y, dy: by, precise: true }, bloodlive.view.draw, bloodlive.on) }
+
         // The card under the pointer. A button inside a card leaves the card lit.
         let over = w.hovered()
         if over.is_none() { s.hot = ui.Rect.zero() } else if w.rect_of(over) is .Some(r) {
@@ -727,7 +766,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         // A picture only needs its last frames drawn, which matters where there is no graphics card.
         let hide = shot && tick + 3 < frames
         if shot && !hide { w.invalidate() }
-        if hide { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) } else { show(mut sh, mut w, s, moved) }
+        if hide { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) } else { show(mut sh, mut w, s, moved, mut r) }
     }
     if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else {
         s.note_seen()

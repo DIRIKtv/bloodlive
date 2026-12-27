@@ -197,7 +197,7 @@ Every update is a release with notes. To make one:
 
 1. Change the version in `package.blood` and `src/state.blood`.
 2. Describe the changes in a new section of `CHANGELOG.md`.
-3. Commit, then `git tag v0.3.0` and `git push origin main v0.3.0`.
+3. Commit, then `git tag v0.3.1` and `git push origin main v0.3.1`.
 
 GitHub Actions tests and builds each system, draws every page with the packaged app, and publishes the
 release with that changelog section as its notes.

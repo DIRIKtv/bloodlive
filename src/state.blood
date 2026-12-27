@@ -372,7 +372,7 @@ pub struct State {
 }
 
 pub const FREE_LIST: str = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.3.1"
 pub const ASPECTS: [str; 4] = ["Fit", "16:9", "4:3", "Fill"]
 pub const SPEEDS: [str; 5] = ["0.25", "0.5", "1", "1.5", "2"]
 pub const SPEED_1: u64 = 2

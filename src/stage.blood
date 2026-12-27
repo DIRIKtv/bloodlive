@@ -37,6 +37,19 @@ struct Reel {
     /// When the last frame was drawn, and whether the system's own loop is holding ours up.
     drawn: u64 = 0
     held: bool = false
+    /// Frames shown since the last line of `--trace`, the longest wait between two of them, and the
+    /// most work one took, in milliseconds.
+    frames: u64 = 0
+    gap: f64 = 0.0
+    work: f64 = 0.0
+    shown_at: u64 = 0
+    /// What the mouse wheel still has to scroll.
+    glide: bloodlive.Glide = bloodlive.Glide {}
+    /// Where the pointer is, and where it was when the wheel turned.
+    mouse_x: f32 = 0.0
+    mouse_y: f32 = 0.0
+    wheel_x: f32 = 0.0
+    wheel_y: f32 = 0.0
     shot: bool
     exe: str
     screens: Vec<Screen> = []

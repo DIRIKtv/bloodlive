@@ -57,6 +57,9 @@ pub fn clip(s: str, n: u64) -> str {
     out
 }
 
+/// The first `n` bytes of `s`, or a little less where that would split a letter.
+pub fn head(s: str, n: u64) -> str { if s.len() <= n { s.clone() } else { s[0..s.floor_char_boundary(n)].clone() } }
+
 /// One or two capitals that stand in for a missing logo: "BBC One" is "BO", "Arte" is "AR".
 pub fn initials(name: str) -> str {
     let out: str = ""
