@@ -22,12 +22,15 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 | ![Live TV](docs/screens/live.png) | ![The programme guide](docs/screens/guide.png) |
 | ![The player](docs/screens/player.png) | ![Search](docs/screens/search.png) |
 
+![The Blood theme](docs/screens/blood.png)
+
 ## What it does
 
 - **Sources:** M3U links, M3U files and Xtream logins, as many as you like.
 - **Guide:** XMLTV, plain or gzipped. BloodLive uses the guide your playlist or provider names, or one you give it.
 - **Player:** full screen, audio tracks, subtitles, picture shape, and a small player that stays while you browse.
 - **Finding things:** search, categories, favorites and recent channels.
+- **Themes:** charcoal, or the black and crimson of [blood-lang.org](https://blood-lang.org), under **Settings > Look**.
 - **Movement:** cards light up under the pointer, titles arrive letter by letter, and a silk or aurora backdrop is there if you want one. "Reduce motion" in Settings stops all of it.
 
 Films and series from Xtream providers are not supported yet.
@@ -125,7 +128,7 @@ Blood is a young language and still changes between versions, so `package.blood`
 | Folder | What is in it |
 |---|---|
 | `src/` | The app. `main.blood` is the loop, `state.blood` what is on screen and how it changes, `view*.blood` the pages, `fx.blood` the effects, `player.blood` the mpv binding |
-| `tools/` | A made-up profile for testing (`demo.py`), page screenshots (`shots.sh`) and the icon (`icon.py`) |
+| `tools/` | A made-up profile for testing (`demo.py`), page screenshots (`shots.sh`), the icon (`icon.py`) and the Blood theme's fonts (`fonts.py`) |
 | `packaging/` | Release archives and the checks run on them |
 
 ## Releases

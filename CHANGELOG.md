@@ -4,6 +4,16 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-27
+
+### Added
+
+- A Blood theme, after [blood-lang.org](https://blood-lang.org): black and crimson, square corners, OpenMono type and striped progress bars. Choose it under **Settings > Look**. The silk and aurora backdrops turn red with it.
+
+### Fixed
+
+- The video froze about three seconds after the mouse stopped moving, and only played while it moved. The small player and the moving backdrops stopped in the same way.
+
 ## [0.1.0] - 2026-12-27
 
 The first release.
@@ -25,4 +35,5 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.2.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.0
 [0.1.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.1.0

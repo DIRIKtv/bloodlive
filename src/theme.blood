@@ -1,29 +1,70 @@
-/// The look in one place: neutral near-black ground, charcoal panels without outlines, white text,
-/// grey labels, Figtree. Colour is left to the channels' own logos and pictures.
+/// The look in one place. A `Skin` holds every colour, the corners and the lettering of one theme,
+/// and the pages read it from the state, so a new theme shows on the next frame.
 namespace bloodlive.theme
 
-pub const BG: u32 = 0x0B0B0C
-/// Panels and cards.
-pub const CARD: u32 = 0x151517
-pub const CARD_OVER: u32 = 0x1B1B1E
-/// Windows cut into a panel: pictures, fields, the row that is picked.
-pub const WELL: u32 = 0x0B0B0C
-/// Quiet buttons, badges, and whatever is picked on a dark ground.
-pub const RAISED: u32 = 0x252628
-pub const RAISED_OVER: u32 = 0x313235
-pub const LINE: u32 = 0x252628
-pub const TEXT: u32 = 0xFAFAFA
-pub const SOFT: u32 = 0xC6C7CB
-pub const MUTED: u32 = 0x96979D
-pub const HINT: u32 = 0x85868C
-/// The time line in the guide and the hearts: the only colour of the app's own.
-pub const LIVE: u32 = 0xFF4D57
+@derive(Copy)
+pub struct Skin {
+    pub bg: u32
+    /// Panels and cards.
+    pub card: u32, pub card_over: u32
+    /// Windows cut into a panel: pictures and fields.
+    pub well: u32
+    /// Quiet buttons, and list rows that are picked.
+    pub raised: u32, pub raised_over: u32
+    pub line: u32
+    pub text: u32, pub soft: u32, pub muted: u32, pub hint: u32
+    /// The time line in the guide, and hearts.
+    pub live: u32
+    /// The main button of a page, and switches that are on.
+    pub solid: u32, pub solid_over: u32, pub solid_press: u32, pub on_solid: u32
+    /// The open category.
+    pub picked: u32, pub on_picked: u32, pub on_picked_soft: u32
+    /// The chosen one of a row of choices, and badges.
+    pub chip: u32, pub on_chip: u32
+    /// What is on now, in the guide.
+    pub now: u32, pub now_over: u32
+    /// How far along a programme or the volume is.
+    pub fill: u32
+    pub brand: u32
+    pub glow: u32, pub glow_a: f32
+    /// The Blood theme's square corners, capital headings and hatched bars.
+    pub sharp: bool
+}
 
-/// Figtree, in the four weights the app loads at start.
+/// Neutral near-black and charcoal. Colour is left to the channels' own logos and pictures.
+priv const CHARCOAL: Skin = Skin {
+    bg: 0x0B0B0C, card: 0x151517, card_over: 0x1B1B1E, well: 0x0B0B0C, raised: 0x252628, raised_over: 0x313235, line: 0x252628
+    text: 0xFAFAFA, soft: 0xC6C7CB, muted: 0x96979D, hint: 0x85868C, live: 0xFF4D57
+    solid: 0xFAFAFA, solid_over: 0xE1E2E5, solid_press: 0xC9CACE, on_solid: 0x0B0B0C
+    picked: 0x0B0B0C, on_picked: 0xFAFAFA, on_picked_soft: 0xC6C7CB, chip: 0x252628, on_chip: 0xFAFAFA
+    now: 0x2B2C2F, now_over: 0x37383C, fill: 0xC6C7CB, brand: 0xFAFAFA, glow: 0xFFFFFF, glow_a: 0.045, sharp: false
+}
+
+/// The look of blood-lang.org: black, crimson and OpenMono.
+priv const BLOOD: Skin = Skin {
+    bg: 0x0A0A0A, card: 0x151413, card_over: 0x1D1B1A, well: 0x0A0A0A, raised: 0x262322, raised_over: 0x35302F, line: 0x2C2928
+    text: 0xF2F2F2, soft: 0xC4C0BF, muted: 0x9A9594, hint: 0x87827F, live: 0xF0364F
+    solid: 0xE62D48, solid_over: 0xF4475F, solid_press: 0xC61A34, on_solid: 0x0A0A0A
+    picked: 0xE62D48, on_picked: 0x0A0A0A, on_picked_soft: 0x0A0A0A, chip: 0xE62D48, on_chip: 0x0A0A0A
+    now: 0x4A0F1B, now_over: 0x621525, fill: 0xDC1F3A, brand: 0xDC1F3A, glow: 0xDC1F3A, glow_a: 0.13, sharp: true
+}
+
+/// The skin for the number kept in the settings.
+pub fn skin(theme: u64) -> Skin { if theme == 1 { BLOOD } else { CHARCOAL } }
+
+/// Corners `r` round, or all but square.
+pub fn Skin.r(k: Skin, r: f32) -> f32 { if k.sharp { 2.0 } else { r } }
+
+/// A heading, badge or tab as this theme writes it.
+pub fn Skin.cap(k: Skin, s: str) -> str { if k.sharp { bloodlive.text.upper(s) } else { s.clone() } }
+
+/// The four weights of the theme's typeface; `bloodlive.fonts` decides which that is.
 pub const REGULAR: u8 = 16
 pub const MEDIUM: u8 = 17
 pub const SEMIBOLD: u8 = 18
 pub const BOLD: u8 = 19
+/// Anton, for the name of the app in the Blood theme.
+pub const POSTER: u8 = 20
 
 pub const RADIUS: f32 = 18.0
 /// Buttons, fields and tabs.
@@ -44,7 +85,7 @@ pub fn say<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, rgb: u32
 
 /// `s` cut with an ellipsis so it fits `width` points on one line.
 pub fn fit<M>(mut v: ui.View<M>, s: str, size: f32, face: u8, width: f32) -> str {
-    // Nothing in Figtree is wider than its size, so short text needs no measuring.
+    // No letter is wider than its size, so short text needs no measuring.
     if s.len().to_f32() * size <= width { return s.clone() }
     let f = font(size, face)
     if v.measure_text(s, f) <= width { return s.clone() }

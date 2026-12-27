@@ -32,6 +32,7 @@ priv fn pose(mut s: State, name: str) {
         "music" => { s.shelf = .Favorites; s.fill(); s.go(.Live) }
         "silk" => s.cfg.backdrop = 1
         "aurora" => s.cfg.backdrop = 2
+        "blood" => s.cfg.theme = 1
         "failed" => if s.lib.channels.len() > 0 { s.tune(s.lib.channels.len() - 1) }
         "search" => { s.finding = true; s.query = "ni"; s.search() }
         "player" | "mini" | "panel" | "menu" => {
@@ -53,17 +54,20 @@ priv fn pair(name: str, a: u64, b: u64) -> (f32, f32) needs { std.sys.Env } {
 
 priv fn has_flag(name: str) -> bool needs { std.sys.Env } { std.os.args().contains(name) }
 
-priv fn fonts(mut sh: ui.Window, dir: str) needs { ui.WindowHost, std.sys.Fs } {
-    let names: [str; 4] = ["Regular", "Medium", "SemiBold", "Bold"]
+/// Puts a theme's typeface in the slots the pages write with.
+priv fn fonts(mut sh: ui.Window, dir: str, theme: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let names: [str; 5] = if theme == 1 { ["OpenMono-Regular", "OpenMono-Medium", "OpenMono-Bold", "OpenMono-Bold", "Anton-Regular"] }
+        else { ["Figtree-Regular", "Figtree-Medium", "Figtree-SemiBold", "Figtree-Bold", "Anton-Regular"] }
+    let weights: [u8; 5] = [0, 1, 2, 3, 0]
     // The installed layout, a macOS bundle, and a build run from the source folder.
     for base in ["$dir/fonts", "$dir/../Resources/fonts", "$dir/assets/fonts", "assets/fonts"] {
-        if !(std.sys.Fs.exists("$base/Figtree-Regular.ttf") ?? false) { continue }
+        if !(std.sys.Fs.exists("$base/${names[0]}.ttf") ?? false) { continue }
         let good = true
-        for i in 0..4u64 { good = sh.font((16 + i).to_u8(), "$base/Figtree-${names[i]}.ttf", i.to_u8()) && good }
+        for i in 0..5u64 { good = sh.font((16 + i).to_u8(), "$base/${names[i]}.ttf", weights[i]) && good }
         if good { return }
     }
     let family = match std.os.target() { .Windows => "Segoe UI", .MacOs => "Helvetica Neue", _ => "DejaVu Sans" }
-    for i in 0..4u64 { let _ = sh.font((16 + i).to_u8(), family, i.to_u8()) }
+    for i in 0..5u64 { let _ = sh.font((16 + i).to_u8(), family, weights[i]) }
 }
 
 /// The guide address for a source: the viewer's own, or the one its playlist names.
@@ -136,7 +140,7 @@ priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>,
 
 /// Shows new RGBA pixels as the moving picture `id`, and returns the id to draw it by. Where the
 /// window has no slots for moving pictures (Linux) an ordinary image is replaced instead.
-priv fn stream(mut sh: ui.Window, id: ui.ImageId, slot: ui.ExternalSlot, px: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+pub fn stream(mut sh: ui.Window, id: ui.ImageId, slot: ui.ExternalSlot, px: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
     if sh.has_cap(ui.CAP_EXTERNAL_TEX) {
         let _ = sh.upload_external(slot, px, w, h, .Rgba8)
         return ui.ImageId.external(slot)
@@ -144,6 +148,13 @@ priv fn stream(mut sh: ui.Window, id: ui.ImageId, slot: ui.ExternalSlot, px: [u8
     let next = sh.replace_image(id, px, w, h)
     // A failed upload leaves the last picture up.
     if next.is_none() { id } else { next }
+}
+
+/// Shows the page again with a new moving picture in it. The draw list names the exact picture it was
+/// made with, and one made before an upload is refused, so it is made afresh.
+pub fn repaint<M>(mut sh: ui.Window, mut w: ui.Scene<M>) -> u64 needs { ui.WindowHost } {
+    sh.encode(w, ui.engine.FrameKind.Paint)
+    sh.present(mut w, ui.engine.FrameKind.Paint, w.wants_frame())
 }
 
 /// "1080p, 50 fps" from what the decoder reports.
@@ -165,7 +176,6 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, s
         return 2
     }
     let _ = sh.set_min_size(980.0, 640.0)
-    fonts(mut sh, exe)
     let jobs: std.sync.Channel<bloodlive.work.Job> = std.sync.Channel.unbounded()
     let urls: std.sync.Channel<str> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<bloodlive.work.Done> = std.sync.Channel.unbounded()
@@ -193,6 +203,9 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, s
 
 priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: std.sync.Channel<bloodlive.work.Job>, urls: std.sync.Channel<str>, done: std.sync.Channel<bloodlive.work.Done>) -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys } {
     let s = State { cfg: bloodlive.store.load(dirs), sky: ui.ImageId.none(), video: ui.ImageId.none() }
+    if flag("--theme") is .Some(name) { s.cfg.theme = if name == "blood" { 1 } else { 0 } }
+    let worn = s.cfg.theme
+    fonts(mut sh, exe, worn)
     s.volume = s.cfg.volume()
     s.w = pair("--size", 1280, 800).0
     s.h = pair("--size", 1280, 800).1
@@ -336,6 +349,13 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             }
         }
 
+        if s.cfg.theme != worn {
+            worn = s.cfg.theme
+            fonts(mut sh, exe, worn)
+            sky_kind = 9
+            w.invalidate()
+        }
+
         // The backdrop, thirty times a second while it can be seen.
         if !s.full && s.cfg.backdrop > 0 {
             let still = s.cfg.calm || shot
@@ -343,7 +363,9 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 sky_at = s.t
                 sky_kind = s.cfg.backdrop
                 let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
-                if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut sky, at) } else { bloodlive.fx.silk(mut sky, at) }
+                let look = s.skin()
+                let light: u32 = if look.sharp { look.brand } else { 0xE2E5EE }
+                if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut sky, look.bg, light, at) } else { bloodlive.fx.silk(mut sky, look.bg, light, at) }
                 let id = stream(mut sh, s.sky, SKY, sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
                 if id != s.sky { s.sky = id; w.invalidate() }
                 paint = true
@@ -434,7 +456,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if !(kind is ui.engine.FrameKind.Idle) {
             let _ = sh.present(mut w, kind, w.wants_frame())
         } else if paint {
-            let _ = sh.present(mut w, ui.engine.FrameKind.Paint, w.wants_frame())
+            let _ = repaint(mut sh, mut w)
         }
     }
     if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else { let _ = bloodlive.store.save(dirs, s.cfg) }

@@ -4,16 +4,16 @@ namespace bloodlive.view
 priv fn space(mut v: ui.View<bloodlive.Msg>, key: str, h: f32) { v.rect(key, ui.Box { w: bloodlive.theme.fixed(1.0), h: bloodlive.theme.fixed(h) }) }
 
 /// Ink for a field: the hint is dimmer than what was typed.
-pub fn typed(value: str) -> ui.Color { bloodlive.theme.ink(if value.is_empty() { bloodlive.theme.HINT } else { 0xFFFFFF }) }
+pub fn typed(sk: bloodlive.theme.Skin, value: str) -> ui.Color { bloodlive.theme.ink(if value.is_empty() { sk.hint } else { 0xFFFFFF }) }
 
 /// A labelled text field. A `secret` one shows dots; the library has no password field of its own.
-priv fn field(mut v: ui.View<bloodlive.Msg>, key: str, label: str, hint: str, value: str, secret: bool, send: |move str| -> bloodlive.Msg) {
+priv fn field(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, label: str, hint: str, value: str, secret: bool, send: |move str| -> bloodlive.Msg) {
     v.col(key, ui.Box { h: .Hug, gap: 7.0 }) { mut v =>
-        bloodlive.theme.say(mut v, "l", label, 13.0, bloodlive.theme.MEDIUM, bloodlive.theme.SOFT)
+        bloodlive.theme.say(mut v, "l", label, 13.0, bloodlive.theme.MEDIUM, sk.soft)
         let dots = secret && !value.is_empty()
         let st = v.style(ui.Style {
-            font: bloodlive.theme.font(15.0, bloodlive.theme.REGULAR), color: .Some(if dots { ui.Color.clear() } else { typed(value) }), caret_ink: .Some(if dots { ui.Color.clear() } else { bloodlive.theme.ink(0xFFFFFF) }), radius: bloodlive.theme.ROUND, border_w: 1.0
-            border: .Some(bloodlive.theme.ink(bloodlive.theme.LINE)), hover_border: .Some(bloodlive.theme.ink(0x44454A)), bg: .Some(bloodlive.theme.ink(bloodlive.theme.WELL)), pad: ui.Insets.xy(14.0, 0.0)
+            font: bloodlive.theme.font(15.0, bloodlive.theme.REGULAR), color: .Some(if dots { ui.Color.clear() } else { typed(sk, value) }), caret_ink: .Some(if dots { ui.Color.clear() } else { bloodlive.theme.ink(0xFFFFFF) }), radius: sk.r(bloodlive.theme.ROUND), border_w: 1.0
+            border: .Some(bloodlive.theme.ink(sk.line)), hover_border: .Some(bloodlive.theme.ink(0x44454A)), bg: .Some(bloodlive.theme.ink(sk.well)), pad: ui.Insets.xy(14.0, 0.0)
         })
         v.stack("box", ui.Box { h: bloodlive.theme.fixed(44.0) }) { mut v =>
             v.field("f", hint, value, ui.FieldSpec { h: bloodlive.theme.fixed(44.0), style: st }) { move x => send(move x) }
@@ -28,18 +28,18 @@ priv fn field(mut v: ui.View<bloodlive.Msg>, key: str, label: str, hint: str, va
 }
 
 /// A row of choices with one picked.
-priv fn choices(mut v: ui.View<bloodlive.Msg>, key: str, names: [str], icons: [bloodlive.icon.Icon], now: u64, tag: str, send: |u64| -> bloodlive.Msg) {
-    let shell = v.style(ui.Style { radius: bloodlive.theme.ROUND + 2.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.WELL)), pad: ui.Insets.all(4.0) })
+priv fn choices(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, names: [str], icons: [bloodlive.icon.Icon], now: u64, tag: str, send: |u64| -> bloodlive.Msg) {
+    let shell = v.style(ui.Style { radius: sk.r(bloodlive.theme.ROUND + 2.0), bg: .Some(bloodlive.theme.ink(sk.well)), pad: ui.Insets.all(4.0) })
     v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(44.0), style: shell }) { mut v =>
         for i in 0..names.len() {
             let here = i == now
-            let ink = if here { bloodlive.theme.TEXT } else { bloodlive.theme.MUTED }
-            let st = v.style(ui.Style { radius: 10.0, bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, if here { 0.0 } else { 0.08 })) })
+            let ink = if here { sk.on_chip } else { sk.muted }
+            let st = v.style(ui.Style { radius: sk.r(10.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, if here { 0.0 } else { 0.08 })) })
             v.stack_ix(i, ui.Box { w: .Hug, h: .Fill, style: st }) { mut v =>
                 v.on_click(send(i))
                 v.describe_radio(here)
                 if here {
-                    v.rect("p", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: 10.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.RAISED)), animate: true }) })
+                    v.rect("p", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: sk.r(10.0), bg: .Some(bloodlive.theme.ink(sk.chip)), animate: true }) })
                     v.shared(tag)
                 }
                 v.row("in", ui.Box { w: .Hug, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
@@ -52,41 +52,42 @@ priv fn choices(mut v: ui.View<bloodlive.Msg>, key: str, names: [str], icons: [b
 }
 
 pub fn welcome(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
     let age = s.age()
     let w = std.num.min(vp.w - 48.0, 560.0)
     let tall = vp.h > 720.0
     v.scroll("welcome", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: std.num.max((vp.h - 640.0) * 0.42, 20.0), bottom: 24.0 } }) { mut v =>
         v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, align: .Center }) { mut v =>
-            v.canvas("mark", ui.Size { w: 52.0, h: 52.0 }) { mut c, _ => mark(mut c, 52.0) }
+            v.canvas("mark", ui.Size { w: 52.0, h: 52.0 }) { mut c, _ => mark(sk, mut c, 52.0) }
             v.decorative()
             space(mut v, "g0", if tall { 18.0 } else { 8.0 })
-            bloodlive.fx.split(mut v, "title", if s.form.id != 0 { "Edit source" } else if s.cfg.sources.is_empty() { "Bring your channels" } else { "Add a source" }, 42.0, bloodlive.theme.SEMIBOLD, age)
+            bloodlive.fx.split(mut v, "title", sk.cap(if s.form.id != 0 { "Edit source" } else if s.cfg.sources.is_empty() { "Bring your channels" } else { "Add a source" }), 42.0, bloodlive.theme.SEMIBOLD, sk.text, age)
             space(mut v, "g1", 6.0)
-            bloodlive.theme.say(mut v, "sub", "Connect a playlist or a provider login. It stays on this computer.", 15.5, bloodlive.theme.REGULAR, bloodlive.theme.SOFT)
+            bloodlive.theme.say(mut v, "sub", "Connect a playlist or a provider login. It stays on this computer.", if sk.sharp { 13.5 } else { 15.5 }, bloodlive.theme.REGULAR, sk.soft)
             space(mut v, "g2", if tall { 28.0 } else { 16.0 })
-            let st = v.style(arrive(card(false), bloodlive.fx.rise(age, 6)))
+            let st = v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 6)))
             v.col("form", ui.Box { w: .Fill, h: .Hug, gap: 16.0, style: st, pad: ui.Insets.all(26.0) }) { mut v =>
-                choices(mut v, "kind", ["Playlist link", "File", "Xtream login"], [.Link, .Folder, .User], s.form.kind, "form-pill") { i => .FormKind(i) }
+                choices(sk, mut v, "kind", ["Playlist link", "File", "Xtream login"], [.Link, .Folder, .User], s.form.kind, "form-pill") { i => .FormKind(i) }
                 if s.form.kind == 1 {
                     v.col("file", ui.Box { h: .Hug, gap: 7.0 }) { mut v =>
-                        bloodlive.theme.say(mut v, "l", "Playlist file", 13.0, bloodlive.theme.MEDIUM, bloodlive.theme.SOFT)
+                        bloodlive.theme.say(mut v, "l", "Playlist file", 13.0, bloodlive.theme.MEDIUM, sk.soft)
                         v.row("r", ui.Box { h: bloodlive.theme.fixed(44.0), gap: 14.0, align: .Center }) { mut v =>
-                            button(mut v, "b", .Some(.Folder), "Choose a file", .Quiet, .Browse)
-                            bloodlive.theme.line(mut v, "p", if s.form.url.is_empty() { "M3U or M3U8" } else { bloodlive.file_name(s.form.url) }, 14.0, bloodlive.theme.REGULAR, if s.form.url.is_empty() { bloodlive.theme.MUTED } else { bloodlive.theme.TEXT }, w - 240.0)
+                            button(sk, mut v, "b", .Some(.Folder), "Choose a file", .Quiet, .Browse)
+                            bloodlive.theme.line(mut v, "p", if s.form.url.is_empty() { "M3U or M3U8" } else { bloodlive.file_name(s.form.url) }, 14.0, bloodlive.theme.REGULAR, if s.form.url.is_empty() { sk.muted } else { sk.text }, w - 240.0)
                         }
                     }
                 } else if s.form.kind == 2 {
-                    field(mut v, "url2", "Server", "http://provider.example:8080", s.form.url, false) { move x => .FormUrl(x) }
+                    field(sk, mut v, "url2", "Server", "http://provider.example:8080", s.form.url, false) { move x => .FormUrl(x) }
                     v.row("login", ui.Box { h: .Hug, gap: 14.0 }) { mut v =>
-                        field(mut v, "user", "Username", "", s.form.user, false) { move x => .FormUser(x) }
-                        field(mut v, "pass", "Password", "", s.form.pass, true) { move x => .FormPass(x) }
+                        field(sk, mut v, "user", "Username", "", s.form.user, false) { move x => .FormUser(x) }
+                        field(sk, mut v, "pass", "Password", "", s.form.pass, true) { move x => .FormPass(x) }
                     }
                 } else {
-                    field(mut v, "url0", "Playlist address", "https://example.com/playlist.m3u8", s.form.url, false) { move x => .FormUrl(x) }
+                    field(sk, mut v, "url0", "Playlist address", "https://example.com/playlist.m3u8", s.form.url, false) { move x => .FormUrl(x) }
                 }
                 v.row("more", ui.Box { h: .Hug, gap: 14.0 }) { mut v =>
-                    field(mut v, "name", "Name (optional)", "Living room", s.form.name, false) { move x => .FormName(x) }
-                    field(mut v, "epg", "Guide address (optional)", "XMLTV, .xml or .gz", s.form.epg, false) { move x => .FormEpg(x) }
+                    field(sk, mut v, "name", "Name (optional)", "Living room", s.form.name, false) { move x => .FormName(x) }
+                    field(sk, mut v, "epg", "Guide address (optional)", "XMLTV, .xml or .gz", s.form.epg, false) { move x => .FormEpg(x) }
                 }
                 if !s.form.error.is_empty() {
                     v.row("err", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
@@ -99,19 +100,19 @@ pub fn welcome(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                     if s.loading {
                         bloodlive.fx.shiny(mut v, "w", "Loading channels", 15.0, bloodlive.theme.SEMIBOLD, 0x7A7B81, if s.cfg.calm { 0.0 } else { s.t })
                     } else {
-                        button(mut v, "ok", .None, if s.form.id != 0 { "Save" } else { "Connect" }, .Solid, .Connect)
-                        if s.cfg.sources.len() > 0 { button(mut v, "back", .None, "Cancel", .Quiet, .Go(.Settings)) }
+                        button(sk, mut v, "ok", .None, if s.form.id != 0 { "Save" } else { "Connect" }, .Solid, .Connect)
+                        if s.cfg.sources.len() > 0 { button(sk, mut v, "back", .None, "Cancel", .Quiet, .Go(.Settings)) }
                     }
                 }
             }
             if s.cfg.sources.is_empty() && !s.loading {
                 space(mut v, "g3", 18.0)
                 v.row("free", ui.Box { w: .Hug, h: bloodlive.theme.fixed(42.0), gap: 6.0, align: .Center, style: v.style(ui.Style { opacity: bloodlive.fx.rise(age, 12) }) }) { mut v =>
-                    bloodlive.theme.say(mut v, "t", "Nothing to connect yet?", 14.0, bloodlive.theme.REGULAR, bloodlive.theme.SOFT)
-                    let ls = v.style(ui.Style { radius: 9.0, bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.08)) })
+                    bloodlive.theme.say(mut v, "t", "Nothing to connect yet?", 14.0, bloodlive.theme.REGULAR, sk.soft)
+                    let ls = v.style(ui.Style { radius: sk.r(9.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.08)) })
                     v.row("b", ui.Box { w: .Hug, h: bloodlive.theme.fixed(34.0), align: .Center, style: ls, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                         v.on_click(.FreeList)
-                        bloodlive.theme.say(mut v, "t", "Try the public Free-TV list", 14.0, bloodlive.theme.SEMIBOLD, bloodlive.theme.TEXT)
+                        bloodlive.theme.say(mut v, "t", "Try the public Free-TV list", 14.0, bloodlive.theme.SEMIBOLD, sk.text)
                     }
                 }
             }
@@ -121,86 +122,94 @@ pub fn welcome(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
 
 // --- Settings ---
 
-priv fn toggle(mut v: ui.View<bloodlive.Msg>, key: str, name: str, about: str, on: bool, move msg: bloodlive.Msg, w: f32) {
+priv fn toggle(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, name: str, about: str, on: bool, move msg: bloodlive.Msg, w: f32) {
     let st = v.style(ui.Style { bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.04)) })
     v.row(key, ui.Box { h: bloodlive.theme.fixed(66.0), align: .Center, style: st, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
         v.on_click(move msg)
         v.describe_click_label(name)
         v.describe_switch(on)
         v.col("t", ui.Box { w: bloodlive.theme.fixed(w - 120.0), h: .Hug, gap: 2.0 }) { mut v =>
-            bloodlive.theme.say(mut v, "n", name, 15.0, bloodlive.theme.MEDIUM, bloodlive.theme.TEXT)
-            bloodlive.theme.line(mut v, "a", about, 13.0, bloodlive.theme.REGULAR, bloodlive.theme.MUTED, w - 130.0)
+            bloodlive.theme.say(mut v, "n", name, 15.0, bloodlive.theme.MEDIUM, sk.text)
+            bloodlive.theme.line(mut v, "a", about, 13.0, bloodlive.theme.REGULAR, sk.muted, w - 130.0)
         }
         v.space()
         let k = v.spring("knob", if on { 1.0 } else { 0.0 }, motion.SNAP)
-        let rail = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.mix_srgb(bloodlive.theme.ink(0x36373B), bloodlive.theme.ink(bloodlive.theme.TEXT), k)), pad: ui.Insets.all(3.0) })
+        let rail = v.style(ui.Style { radius: sk.r(13.0), bg: .Some(ui.Color.mix_srgb(bloodlive.theme.ink(sk.raised_over), bloodlive.theme.ink(sk.solid), k)), pad: ui.Insets.all(3.0) })
         v.row("rail", ui.Box { w: bloodlive.theme.fixed(46.0), h: bloodlive.theme.fixed(26.0), align: .Center, style: rail }) { mut v =>
             v.rect("g", ui.Box { w: bloodlive.theme.fixed(20.0 * k), h: bloodlive.theme.fixed(1.0) })
-            v.rect("k", ui.Box { w: bloodlive.theme.fixed(20.0), h: bloodlive.theme.fixed(20.0), style: v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.mix_srgb(bloodlive.theme.ink(bloodlive.theme.SOFT), bloodlive.theme.ink(bloodlive.theme.BG), k)) }) })
+            v.rect("k", ui.Box { w: bloodlive.theme.fixed(20.0), h: bloodlive.theme.fixed(20.0), style: v.style(ui.Style { radius: sk.r(10.0), bg: .Some(ui.Color.mix_srgb(bloodlive.theme.ink(sk.soft), bloodlive.theme.ink(sk.on_solid), k)) }) })
         }
     }
 }
 
-priv fn rule(mut v: ui.View<bloodlive.Msg>, key: str) { v.rect(key, ui.Box { h: bloodlive.theme.fixed(1.0), style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(bloodlive.theme.LINE)) }) }) }
+priv fn rule(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str) { v.rect(key, ui.Box { h: bloodlive.theme.fixed(1.0), style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(sk.line)) }) }) }
 
 priv fn source(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, i: u64, w: f32) {
+    let sk = s.skin()
     let x = s.cfg.sources[i]
     let here = x.id == s.cfg.active
     v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(74.0), gap: 14.0, align: .Center, pad: ui.Insets { left: 22.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         let icon: bloodlive.icon.Icon = match x.kind { "file" => .Folder, "xtream" => .User, _ => .Link }
-        bloodlive.icon.show(mut v, "i", icon, 20.0, bloodlive.theme.ink(if here { bloodlive.theme.SOFT } else { bloodlive.theme.MUTED }))
+        bloodlive.icon.show(mut v, "i", icon, 20.0, bloodlive.theme.ink(if here { sk.soft } else { sk.muted }))
         v.col("t", ui.Box { w: bloodlive.theme.fixed(w - 330.0), h: .Hug, gap: 2.0 }) { mut v =>
-            bloodlive.theme.line(mut v, "n", x.name, 15.5, bloodlive.theme.SEMIBOLD, bloodlive.theme.TEXT, w - 330.0)
+            bloodlive.theme.line(mut v, "n", x.name, 15.5, bloodlive.theme.SEMIBOLD, sk.text, w - 330.0)
             let what = match x.kind { "file" => "Playlist file", "xtream" => "Xtream login on ${bloodlive.host_name(x.url)}", _ => "Playlist on ${bloodlive.host_name(x.url)}" }
             let line = if here && s.loading { "Loading" } else if here && s.lib.channels.len() > 0 { "$what, ${bloodlive.text.grouped(s.lib.channels.len())} channels" } else { what }
-            bloodlive.theme.line(mut v, "k", line, 13.0, bloodlive.theme.REGULAR, bloodlive.theme.MUTED, w - 330.0)
+            bloodlive.theme.line(mut v, "k", line, 13.0, bloodlive.theme.REGULAR, sk.muted, w - 330.0)
         }
         v.space()
         if s.removing == x.id {
-            button(mut v, "sure", .None, "Remove it", .Danger, .Remove(x.id))
-            icon_button(mut v, "no", .Close, "Keep it", 38.0, bloodlive.theme.SOFT, .Remove(0))
+            button(sk, mut v, "sure", .None, "Remove it", .Danger, .Remove(x.id))
+            icon_button(sk, mut v, "no", .Close, "Keep it", 38.0, sk.soft, .Remove(0))
             return
         }
-        if here { icon_button(mut v, "re", .Refresh, "Refresh ${x.name}", 38.0, bloodlive.theme.SOFT, .Refresh) }
-        else { button(mut v, "use", .None, "Use", .Quiet, .Use(x.id)) }
-        icon_button(mut v, "ed", .Pencil, "Edit ${x.name}", 38.0, bloodlive.theme.SOFT, .Edit(x.id))
-        icon_button(mut v, "rm", .Trash, "Remove ${x.name}", 38.0, bloodlive.theme.SOFT, .Remove(x.id))
+        if here { icon_button(sk, mut v, "re", .Refresh, "Refresh ${x.name}", 38.0, sk.soft, .Refresh) }
+        else { button(sk, mut v, "use", .None, "Use", .Quiet, .Use(x.id)) }
+        icon_button(sk, mut v, "ed", .Pencil, "Edit ${x.name}", 38.0, sk.soft, .Edit(x.id))
+        icon_button(sk, mut v, "rm", .Trash, "Remove ${x.name}", 38.0, sk.soft, .Remove(x.id))
     }
 }
 
 pub fn settings(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
     let w = std.f32.floor(std.num.min(vp.w - EDGE * 2.0, 760.0))
     let age = s.age()
     v.scroll("settings", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
         v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
             v.row("st", ui.Box { h: bloodlive.theme.fixed(44.0), align: .Center }) { mut v =>
-                bloodlive.fx.split(mut v, "t", "Sources", 26.0, bloodlive.theme.SEMIBOLD, age)
+                bloodlive.fx.split(mut v, "t", sk.cap("Sources"), 26.0, bloodlive.theme.SEMIBOLD, sk.text, age)
                 v.space()
-                button(mut v, "add", .Some(.Plus), "Add source", .Quiet, .Go(.Welcome))
+                button(sk, mut v, "add", .Some(.Plus), "Add source", .Quiet, .Go(.Welcome))
             }
-            v.col("sources", ui.Box { h: .Hug, style: v.style(arrive(card(false), bloodlive.fx.rise(age, 1))) }) { mut v =>
+            v.col("sources", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1))) }) { mut v =>
                 for i in 0..s.cfg.sources.len() {
-                    if i > 0 { rule(mut v, "r$i") }
+                    if i > 0 { rule(sk, mut v, "r$i") }
                     source(s, mut v, i, w)
                 }
             }
             space(mut v, "g1", 8.0)
-            bloodlive.fx.split(mut v, "lt", "Look", 26.0, bloodlive.theme.SEMIBOLD, age)
-            v.col("look", ui.Box { h: .Hug, style: v.style(arrive(card(false), bloodlive.fx.rise(age, 3))) }) { mut v =>
-                v.row("bg", ui.Box { h: bloodlive.theme.fixed(74.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
-                    bloodlive.theme.say(mut v, "n", "Backdrop", 15.0, bloodlive.theme.MEDIUM, bloodlive.theme.TEXT)
+            bloodlive.fx.split(mut v, "lt", sk.cap("Look"), 26.0, bloodlive.theme.SEMIBOLD, sk.text, age)
+            v.col("look", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 3))) }) { mut v =>
+                v.row("theme", ui.Box { h: bloodlive.theme.fixed(74.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+                    bloodlive.theme.say(mut v, "n", "Theme", 15.0, bloodlive.theme.MEDIUM, sk.text)
                     v.space()
-                    choices(mut v, "c", ["Plain", "Silk", "Aurora"], [], s.cfg.backdrop, "sky-pill") { i => .Backdrop(i) }
+                    choices(sk, mut v, "c", ["Charcoal", "Blood"], [], s.cfg.theme, "theme-pill") { i => .Theme(i) }
                 }
-                rule(mut v, "r")
-                toggle(mut v, "calm", "Reduce motion", "Stops the backdrop, entrances and moving highlights.", s.cfg.calm, .Calm(!s.cfg.calm), w)
+                rule(sk, mut v, "r0")
+                v.row("bg", ui.Box { h: bloodlive.theme.fixed(74.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+                    bloodlive.theme.say(mut v, "n", "Backdrop", 15.0, bloodlive.theme.MEDIUM, sk.text)
+                    v.space()
+                    choices(sk, mut v, "c", ["Plain", "Silk", "Aurora"], [], s.cfg.backdrop, "sky-pill") { i => .Backdrop(i) }
+                }
+                rule(sk, mut v, "r")
+                toggle(sk, mut v, "calm", "Reduce motion", "Stops the backdrop, entrances and moving highlights.", s.cfg.calm, .Calm(!s.cfg.calm), w)
             }
             space(mut v, "g2", 8.0)
-            bloodlive.fx.split(mut v, "pt", "Playback", 26.0, bloodlive.theme.SEMIBOLD, age)
-            v.col("play", ui.Box { h: .Hug, style: v.style(arrive(card(false), bloodlive.fx.rise(age, 5))) }) { mut v =>
-                toggle(mut v, "hw", "Decode on the graphics card", "Uses less power. Turn it off if the picture breaks up or stays black.", !s.cfg.software, .Software(!s.cfg.software), w)
+            bloodlive.fx.split(mut v, "pt", sk.cap("Playback"), 26.0, bloodlive.theme.SEMIBOLD, sk.text, age)
+            v.col("play", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 5))) }) { mut v =>
+                toggle(sk, mut v, "hw", "Decode on the graphics card", "Uses less power. Turn it off if the picture breaks up or stays black.", !s.cfg.software, .Software(!s.cfg.software), w)
                 if !s.has_player {
-                    rule(mut v, "r")
+                    rule(sk, mut v, "r")
                     v.row("miss", ui.Box { h: bloodlive.theme.fixed(60.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
                         bloodlive.icon.show(mut v, "i", .Alert, 17.0, bloodlive.theme.ink(0xFF8086))
                         bloodlive.theme.say(mut v, "t", "libmpv is not installed, so channels cannot play. See the README.", 14.0, bloodlive.theme.MEDIUM, 0xFFB4B8)
@@ -208,7 +217,7 @@ pub fn settings(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) 
                 }
             }
             space(mut v, "g3", 6.0)
-            bloodlive.theme.say(mut v, "ver", "BloodLive ${bloodlive.VERSION}", 13.0, bloodlive.theme.REGULAR, bloodlive.theme.MUTED)
+            bloodlive.theme.say(mut v, "ver", "BloodLive ${bloodlive.VERSION}", 13.0, bloodlive.theme.REGULAR, sk.muted)
         } }
     }
 }

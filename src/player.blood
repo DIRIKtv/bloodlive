@@ -146,7 +146,7 @@ pub fn load_command(url: str) -> str {
 
 pub fn Player.play(mut p: Player, c: bloodlive.m3u.Channel) needs { bloodlive.native.Sys } {
     if p.h == 0 { return }
-    p.set("user-agent", if c.agent.is_empty() { "BloodLive/0.1" } else { c.agent })
+    p.set("user-agent", if c.agent.is_empty() { "BloodLive/0.2" } else { c.agent })
     p.set("referrer", c.referer)
     p.set("pause", "no")
     p.set("aid", "auto")

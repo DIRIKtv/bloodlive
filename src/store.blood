@@ -21,6 +21,8 @@ pub struct Config {
     /// Stream addresses, newest first.
     pub favorites: Vec<str> = []
     pub recents: Vec<str> = []
+    /// 0 charcoal, 1 Blood.
+    pub theme: u64 = 0
     /// 0 plain, 1 silk, 2 aurora.
     pub backdrop: u64 = 0
     pub calm: bool = false

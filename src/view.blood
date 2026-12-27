@@ -11,26 +11,27 @@ priv const WELL_H: f32 = 108.0
 pub fn find_field() -> ui.Id { ui.key("root").child("find").child("sheet").child("bar").child("q") }
 
 /// A card's fill and corners.
-pub fn card(over: bool) -> ui.Style {
+pub fn card(sk: bloodlive.theme.Skin, over: bool) -> ui.Style {
     ui.Style {
-        bg: .Some(bloodlive.theme.ink(if over { bloodlive.theme.CARD_OVER } else { bloodlive.theme.CARD }))
-        radius: bloodlive.theme.RADIUS, clip_children: true
+        bg: .Some(bloodlive.theme.ink(if over { sk.card_over } else { sk.card }))
+        radius: sk.r(bloodlive.theme.RADIUS), clip_children: true
     }
 }
 
 /// Light under the pointer when it is inside the card being built.
 pub fn glow(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, over: bool, w: f32, h: f32) {
+    let sk = s.skin()
     if over && s.hot.w > 0.0 && std.f32.abs(s.hot.w - w) < 2.0 {
-        bloodlive.fx.spotlight(mut v, w, h, s.px - s.hot.x, s.py - s.hot.y, 0xFFFFFF, 0.045)
+        bloodlive.fx.spotlight(mut v, w, h, s.px - s.hot.x, s.py - s.hot.y, sk.glow, sk.glow_a)
     }
 }
 
 /// Fades something in with its place in a staggered list.
 pub fn arrive(st: ui.Style, p: f32) -> ui.Style { if p >= 1.0 { st } else { ui.Style { opacity: p, scale: 0.94 + 0.06 * p, ..st } } }
 
-pub fn icon_button(mut v: ui.View<bloodlive.Msg>, key: str, icon: bloodlive.icon.Icon, label: str, size: f32, rgb: u32, move msg: bloodlive.Msg) {
+pub fn icon_button(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, icon: bloodlive.icon.Icon, label: str, size: f32, rgb: u32, move msg: bloodlive.Msg) {
     let st = v.style(ui.Style {
-        corners: .Circle, bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.10))
+        radius: sk.r(size * 0.5), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.10))
         pressed_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.18))
     })
     v.row(key, ui.Box { w: bloodlive.theme.fixed(size), h: bloodlive.theme.fixed(size), align: .Center, justify: .Center, style: st }) { mut v =>
@@ -43,13 +44,13 @@ pub fn icon_button(mut v: ui.View<bloodlive.Msg>, key: str, icon: bloodlive.icon
 @derive(Copy, Eq)
 pub enum Look { Solid, Quiet, Danger }
 
-pub fn button(mut v: ui.View<bloodlive.Msg>, key: str, icon: Option<bloodlive.icon.Icon>, label: str, look: Look, move msg: bloodlive.Msg) {
+pub fn button(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, icon: Option<bloodlive.icon.Icon>, label: str, look: Look, move msg: bloodlive.Msg) {
     let (bg, hover, press, ink): (ui.Color, ui.Color, ui.Color, u32) = match look {
-        .Solid => (bloodlive.theme.ink(bloodlive.theme.TEXT), bloodlive.theme.ink(0xE1E2E5), bloodlive.theme.ink(0xC9CACE), bloodlive.theme.BG)
-        .Quiet => (bloodlive.theme.ink(bloodlive.theme.RAISED), bloodlive.theme.ink(bloodlive.theme.RAISED_OVER), bloodlive.theme.ink(0x3C3D41), bloodlive.theme.TEXT)
+        .Solid => (bloodlive.theme.ink(sk.solid), bloodlive.theme.ink(sk.solid_over), bloodlive.theme.ink(sk.solid_press), sk.on_solid)
+        .Quiet => (bloodlive.theme.ink(sk.raised), bloodlive.theme.ink(sk.raised_over), bloodlive.theme.ink(sk.line), sk.text)
         .Danger => (bloodlive.theme.ink(0x3A1114), bloodlive.theme.ink(0x561A1F), bloodlive.theme.ink(0x6E2228), 0xFFD9DB)
     }
-    let st = v.style(ui.Style { radius: bloodlive.theme.ROUND, bg: .Some(bg), hover_bg: .Some(hover), pressed_bg: .Some(press) })
+    let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.ROUND), bg: .Some(bg), hover_bg: .Some(hover), pressed_bg: .Some(press) })
     let pad = ui.Insets { left: if icon.is_some() { 15.0 } else { 20.0 }, right: 20.0, top: 0.0, bottom: 0.0 }
     v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(42.0), gap: 9.0, align: .Center, style: st, pad }) { mut v =>
         v.on_click(move msg)
@@ -61,9 +62,10 @@ pub fn button(mut v: ui.View<bloodlive.Msg>, key: str, icon: Option<bloodlive.ic
 /// A logo on its plate, or the channel's initials when there is no picture. Dark logos get a light
 /// plate, whatever `plate` says.
 pub fn logo(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, ix: u64, w: f32, h: f32, plate: ui.Color) {
+    let sk = s.skin()
     let c = s.lib.channels[ix]
     let light = if s.logos.get_view(c.logo) is .Some(got) { got.dark } else { false }
-    let st = v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(if light { bloodlive.theme.ink(0xE4E5E8) } else { plate }) })
+    let st = v.style(ui.Style { radius: sk.r(12.0), clip_children: true, bg: .Some(if light { bloodlive.theme.ink(0xE4E5E8) } else { plate }) })
     v.row(key, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(h), align: .Center, justify: .Center, style: st }) { mut v =>
         if s.logos.get_view(c.logo) is .Some(got) {
             if got.ready && !got.image.is_none() {
@@ -72,15 +74,35 @@ pub fn logo(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, ix: u64
                 return
             }
         }
-        bloodlive.theme.say(mut v, "n", bloodlive.text.initials(c.name), h * 0.36, bloodlive.theme.BOLD, bloodlive.theme.SOFT)
+        bloodlive.theme.say(mut v, "n", bloodlive.text.initials(c.name), h * 0.36, bloodlive.theme.BOLD, sk.soft)
     }
 }
 
-pub fn progress(mut v: ui.View<bloodlive.Msg>, key: str, w: f32, part: f32, rgb: u32) {
-    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.12)), clip_children: true })
-    let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(bloodlive.theme.ink(rgb)) })
+pub fn progress(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, w: f32, part: f32) {
+    if sk.sharp { hatched(sk, mut v, key, w, part); return }
+    let track = v.style(ui.Style { radius: 2.0, bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.12)), clip_children: true })
+    let fill = v.style(ui.Style { radius: 2.0, bg: .Some(bloodlive.theme.ink(sk.fill)) })
     v.row(key, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(4.0), style: track }) { mut v =>
         v.rect("f", ui.Box { w: bloodlive.theme.fixed(std.num.max(w * bloodlive.fx.clamp(part), 4.0)), h: .Fill, style: fill })
+    }
+}
+
+/// The striped bars of blood-lang.org. Only the filled part has stripes: a frame holds 4096 lines.
+priv fn hatched(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, w: f32, part: f32) {
+    let far = std.f32.floor(std.num.max(w * bloodlive.fx.clamp(part), 6.0))
+    let red = ui.Gradient { from: bloodlive.theme.ink(0xB0162E), to: bloodlive.theme.ink(0xEE3450) }
+    v.row(key, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(6.0), style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(sk.raised)) }) }) { mut v =>
+        v.stack("f", ui.Box { w: bloodlive.theme.fixed(far), h: .Fill, style: v.style(ui.Style { gradient: .Some(red) }) }) { mut v =>
+            v.canvas("lines", ui.Size { w: far, h: 6.0 }) { mut c, _ =>
+                let st = ui.canvas.StrokeStyle { width: 1.6, ink: bloodlive.theme.tint(0x000000, 0.42) }
+                let x: f32 = 1.0
+                while x + 5.0 < far {
+                    c.line(ui.canvas.Pt.new(x, 5.6), ui.canvas.Pt.new(x + 4.0, 0.4), st)
+                    x += 8.0
+                }
+            }
+            v.decorative()
+        }
     }
 }
 
@@ -88,47 +110,48 @@ pub fn part_of(p: bloodlive.epg.Programme, now: i64) -> f32 { (now - p.start).to
 
 /// One channel: logo, name, what is on, and a heart.
 pub fn channel(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, ix: u64, slot: u64, w: f32, order: u64) {
+    let sk = s.skin()
     let c = s.lib.channels[ix]
     let fav = s.is_favorite(ix)
     let id = v.scope_id().index(slot)
     let over = v.hover_within(id)
     let live = if s.current is .Some(n) { n == ix } else { false }
-    let base = card(over || live)
-    let st = v.style(arrive(ui.Style { pressed_bg: .Some(bloodlive.theme.ink(bloodlive.theme.RAISED)), hover_bg: base.bg, ..base }, bloodlive.fx.rise(s.age(), order)))
+    let base = card(sk, over || live)
+    let st = v.style(arrive(ui.Style { pressed_bg: .Some(bloodlive.theme.ink(sk.raised)), hover_bg: base.bg, ..base }, bloodlive.fx.rise(s.age(), order)))
     v.stack_ix(slot, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(CARD_H), style: st }) { mut v =>
         v.on_click(.Play(ix))
         v.describe_click_label("Watch ${c.name}")
         glow(s, mut v, over, w, CARD_H)
         v.col("in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
             let inner = w - 12.0
-            let well = v.style(ui.Style { radius: bloodlive.theme.RADIUS - 5.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.WELL)), clip_children: true })
+            let well = v.style(ui.Style { radius: sk.r(bloodlive.theme.RADIUS - 5.0), bg: .Some(bloodlive.theme.ink(sk.well)), clip_children: true })
             v.stack("well", ui.Box { w: .Fill, h: bloodlive.theme.fixed(WELL_H), style: well }) { mut v =>
                 v.row("pic", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => logo(s, mut v, "logo", ix, 118.0, 66.0, ui.Color.clear()) }
                 v.row("top", ui.Box { w: .Fill, h: bloodlive.theme.fixed(42.0), align: .Center, pad: ui.Insets { left: 8.0, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                    if live { badge(mut v, "on", "Playing") }
+                    if live { badge(sk, mut v, "on", "Playing") }
                     v.space()
                     if over || fav {
-                        icon_button(mut v, "heart", if fav { .HeartFull } else { .Heart }, if fav { "Remove from favorites" } else { "Add to favorites" }, 34.0, if fav { bloodlive.theme.LIVE } else { bloodlive.theme.SOFT }, .Favorite(ix))
+                        icon_button(sk, mut v, "heart", if fav { .HeartFull } else { .Heart }, if fav { "Remove from favorites" } else { "Add to favorites" }, 34.0, if fav { sk.live } else { sk.soft }, .Favorite(ix))
                     }
                 }
                 if s.playing_now(ix) is .Some(p) {
-                    v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(10.0) }) { mut v => progress(mut v, "bar", inner - 20.0, part_of(p, s.now), bloodlive.theme.SOFT) }
+                    v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(10.0) }) { mut v => progress(sk, mut v, "bar", inner - 20.0, part_of(p, s.now)) }
                 }
             }
             v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-                bloodlive.theme.line(mut v, "name", c.name, 15.0, bloodlive.theme.SEMIBOLD, bloodlive.theme.TEXT, inner - 20.0)
+                bloodlive.theme.line(mut v, "name", c.name, 15.0, bloodlive.theme.SEMIBOLD, sk.text, inner - 20.0)
                 let sub = if s.playing_now(ix) is .Some(p) { p.title.clone() } else { s.lib.groups[c.group].name.clone() }
-                bloodlive.theme.line(mut v, "sub", sub, 13.0, bloodlive.theme.REGULAR, if over { bloodlive.theme.SOFT } else { bloodlive.theme.MUTED }, inner - 20.0)
+                bloodlive.theme.line(mut v, "sub", sub, 13.0, bloodlive.theme.REGULAR, if over { sk.soft } else { sk.muted }, inner - 20.0)
             }
         }
     }
 }
 
 /// A short word on a small raised plate.
-pub fn badge(mut v: ui.View<bloodlive.Msg>, key: str, s: str) {
-    let st = v.style(ui.Style { radius: 7.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.RAISED)) })
+pub fn badge(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, s: str) {
+    let st = v.style(ui.Style { radius: sk.r(7.0), bg: .Some(bloodlive.theme.ink(sk.chip)) })
     v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(22.0), align: .Center, style: st, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-        bloodlive.theme.say(mut v, "t", s, 11.5, bloodlive.theme.SEMIBOLD, bloodlive.theme.TEXT)
+        bloodlive.theme.say(mut v, "t", sk.cap(s), 11.5, bloodlive.theme.SEMIBOLD, sk.on_chip)
     }
 }
 
@@ -138,15 +161,15 @@ pub fn columns(w: f32) -> (u64, f32) {
     (n, std.f32.floor((w - GAP * (n - 1).to_f32()) / n.to_f32()))
 }
 
-priv fn logo_mark(mut v: ui.View<bloodlive.Msg>) {
+priv fn logo_mark(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>) {
     // A drop with a play sign cut into it.
-    v.canvas("mark", ui.Size { w: 26.0, h: 26.0 }) { mut c, _ => bloodlive.view.mark(mut c, 26.0) }
+    v.canvas("mark", ui.Size { w: 26.0, h: 26.0 }) { mut c, _ => bloodlive.view.mark(sk, mut c, 26.0) }
     v.decorative()
 }
 
-pub fn mark(mut c: ui.canvas.Ctx, size: f32) {
+pub fn mark(sk: bloodlive.theme.Skin, mut c: ui.canvas.Ctx, size: f32) {
     let k = size / 24.0
-    let ink = bloodlive.theme.ink(bloodlive.theme.TEXT)
+    let ink = bloodlive.theme.ink(sk.brand)
     let mid = ui.canvas.Pt.new(12.0 * k, 14.8 * k)
     let last = ui.canvas.Pt.new(12.0 * k, 1.5 * k)
     // Straight sides from the tip touch the circle this far round from the top.
@@ -159,26 +182,34 @@ pub fn mark(mut c: ui.canvas.Ctx, size: f32) {
         c.tri_solid(mid, last, p, ink, 0)
         last = p
     }
-    c.tri_solid(ui.canvas.Pt.new(9.9 * k, 11.4 * k), ui.canvas.Pt.new(9.9 * k, 18.2 * k), ui.canvas.Pt.new(15.8 * k, 14.8 * k), bloodlive.theme.ink(bloodlive.theme.BG), 0)
+    c.tri_solid(ui.canvas.Pt.new(9.9 * k, 11.4 * k), ui.canvas.Pt.new(9.9 * k, 18.2 * k), ui.canvas.Pt.new(15.8 * k, 14.8 * k), bloodlive.theme.ink(sk.bg), 0)
 }
 
 /// PillNav: the plate behind the open page glides between tabs.
 priv fn nav(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+    let sk = s.skin()
     let tabs: [(str, bloodlive.Page); 4] = [("Home", .Home), ("Live TV", .Live), ("Guide", .Guide), ("Settings", .Settings)]
     v.row("nav", ui.Box { w: .Hug, h: bloodlive.theme.fixed(40.0), gap: 2.0, align: .Center }) { mut v =>
         for i in 0..4u64 {
             let (name, page) = tabs[i]
             let here = s.page == page
-            let st = v.style(ui.Style { radius: bloodlive.theme.ROUND, bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, if here { 0.0 } else { 0.05 })) })
+            let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.ROUND), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, if here { 0.0 } else { 0.05 })) })
             v.stack_ix(i, ui.Box { w: .Hug, h: .Fill, style: st }) { mut v =>
                 v.on_click(.Go(page))
                 v.describe_click_label(name)
                 if here {
-                    v.rect("pill", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: bloodlive.theme.ROUND, bg: .Some(bloodlive.theme.ink(0x1D1D20)), animate: true }) })
-                    v.shared("nav-pill")
+                    if sk.sharp {
+                        v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                            v.rect("pill", ui.Box { w: .Fill, h: bloodlive.theme.fixed(3.0), style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(sk.fill)), animate: true }) })
+                            v.shared("nav-line")
+                        }
+                    } else {
+                        v.rect("pill", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: bloodlive.theme.ROUND, bg: .Some(bloodlive.theme.ink(0x1D1D20)), animate: true }) })
+                        v.shared("nav-pill")
+                    }
                 }
                 v.row("in", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(15.0, 0.0) }) { mut v =>
-                    bloodlive.theme.say(mut v, "t", name, 14.5, bloodlive.theme.SEMIBOLD, if here { bloodlive.theme.TEXT } else { bloodlive.theme.MUTED })
+                    bloodlive.theme.say(mut v, "t", sk.cap(name), 14.5, if sk.sharp { bloodlive.theme.MEDIUM } else { bloodlive.theme.SEMIBOLD }, if here { sk.text } else { sk.muted })
                 }
             }
         }
@@ -186,55 +217,59 @@ priv fn nav(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
 }
 
 priv fn head(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+    let sk = s.skin()
     v.row("head", ui.Box { h: bloodlive.theme.fixed(HEAD), align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         v.row("brand", ui.Box { w: .Hug, h: .Fill, gap: 9.0, align: .Center }) { mut v =>
-            logo_mark(mut v)
-            bloodlive.theme.say(mut v, "name", "BloodLive", 18.0, bloodlive.theme.SEMIBOLD, bloodlive.theme.TEXT)
+            logo_mark(sk, mut v)
+            if sk.sharp { bloodlive.theme.say(mut v, "poster", "BLOODLIVE", 25.0, bloodlive.theme.POSTER, sk.brand) }
+            else { bloodlive.theme.say(mut v, "name", "BloodLive", 18.0, bloodlive.theme.SEMIBOLD, sk.text) }
         }
         v.canvas("slash", ui.Size { w: 38.0, h: 24.0 }) { mut c, _ =>
-            c.line(ui.canvas.Pt.new(15.0, 20.0), ui.canvas.Pt.new(22.0, 4.0), ui.canvas.StrokeStyle { width: 1.6, ink: bloodlive.theme.ink(bloodlive.theme.HINT), caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(15.0, 20.0), ui.canvas.Pt.new(22.0, 4.0), ui.canvas.StrokeStyle { width: 1.6, ink: bloodlive.theme.ink(sk.hint), caps: ui.CAP_ROUND })
         }
         v.decorative()
         nav(s, mut v)
         v.space()
-        let st = v.style(ui.Style { radius: bloodlive.theme.ROUND, bg: .Some(bloodlive.theme.ink(bloodlive.theme.CARD)), hover_bg: .Some(bloodlive.theme.ink(bloodlive.theme.CARD_OVER)) })
+        let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.ROUND), bg: .Some(bloodlive.theme.ink(sk.card)), hover_bg: .Some(bloodlive.theme.ink(sk.card_over)) })
         v.row("find", ui.Box { w: bloodlive.theme.fixed(244.0), h: bloodlive.theme.fixed(40.0), gap: 9.0, align: .Center, style: st, pad: ui.Insets { left: 13.0, right: 7.0, top: 0.0, bottom: 0.0 } }) { mut v =>
             v.on_click(.Find)
             v.describe_click_label("Search channels")
-            bloodlive.icon.show(mut v, "i", .Search, 16.0, bloodlive.theme.ink(bloodlive.theme.MUTED))
-            bloodlive.theme.say(mut v, "t", "Search channels", 14.0, bloodlive.theme.MEDIUM, bloodlive.theme.MUTED)
+            bloodlive.icon.show(mut v, "i", .Search, 16.0, bloodlive.theme.ink(sk.muted))
+            bloodlive.theme.say(mut v, "t", if sk.sharp { "Search" } else { "Search channels" }, 14.0, bloodlive.theme.MEDIUM, sk.muted)
             v.space()
-            v.row("k", ui.Box { w: .Hug, h: bloodlive.theme.fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(bloodlive.theme.ink(bloodlive.theme.WELL)) }) }) { mut v =>
-                bloodlive.theme.say(mut v, "t", if std.os.target() is .MacOs { "⌘K" } else { "Ctrl K" }, 12.0, bloodlive.theme.MEDIUM, bloodlive.theme.MUTED)
+            v.row("k", ui.Box { w: .Hug, h: bloodlive.theme.fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: sk.r(7.0), bg: .Some(bloodlive.theme.ink(sk.well)) }) }) { mut v =>
+                bloodlive.theme.say(mut v, "t", if std.os.target() is .MacOs { "⌘K" } else { "Ctrl K" }, 12.0, bloodlive.theme.MEDIUM, sk.muted)
             }
         }
     }
 }
 
 priv fn toast(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+    let sk = s.skin()
     let left = (s.toast_until - s.t).to_f32()
     if left <= 0.0 { return }
     v.col("toast", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(28.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        let st = v.style(ui.Style { radius: bloodlive.theme.ROUND, bg: .Some(bloodlive.theme.ink(bloodlive.theme.CARD_OVER)), border_w: 1.0, border: .Some(bloodlive.theme.ink(bloodlive.theme.LINE)), opacity: bloodlive.fx.clamp(left * 3.0), fade_enter: true, enter_dy: 10.0, animate: true })
+        let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.ROUND), bg: .Some(bloodlive.theme.ink(sk.card_over)), border_w: 1.0, border: .Some(bloodlive.theme.ink(sk.line)), opacity: bloodlive.fx.clamp(left * 3.0), fade_enter: true, enter_dy: 10.0, animate: true })
         v.row("in", ui.Box { w: .Hug, h: bloodlive.theme.fixed(44.0), align: .Center, style: st, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-            bloodlive.theme.say(mut v, "t", s.toast, 14.0, bloodlive.theme.MEDIUM, bloodlive.theme.TEXT)
+            bloodlive.theme.say(mut v, "t", s.toast, 14.0, bloodlive.theme.MEDIUM, sk.text)
         }
         v.describe_live_polite()
     }
 }
 
 /// What a page says when it has nothing to list.
-pub fn empty(mut v: ui.View<bloodlive.Msg>, icon: bloodlive.icon.Icon, title: str, body: str) {
+pub fn empty(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, icon: bloodlive.icon.Icon, title: str, body: str) {
     v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
-        bloodlive.icon.show(mut v, "i", icon, 34.0, bloodlive.theme.ink(bloodlive.theme.SOFT))
-        bloodlive.theme.say(mut v, "t", title, 20.0, bloodlive.theme.SEMIBOLD, bloodlive.theme.TEXT)
-        bloodlive.theme.say(mut v, "b", body, 14.5, bloodlive.theme.REGULAR, bloodlive.theme.MUTED)
+        bloodlive.icon.show(mut v, "i", icon, 34.0, bloodlive.theme.ink(sk.soft))
+        bloodlive.theme.say(mut v, "t", title, 20.0, bloodlive.theme.SEMIBOLD, sk.text)
+        bloodlive.theme.say(mut v, "b", body, 14.5, bloodlive.theme.REGULAR, sk.muted)
     }
 }
 
 pub fn draw(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+    let sk = s.skin()
     let vp = v.vp()
-    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(if s.full { 0x000000 } else { bloodlive.theme.BG })) }) }) { mut v =>
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(if s.full { 0x000000 } else { sk.bg })) }) }) { mut v =>
         keys(s, mut v)
         if s.full {
             bloodlive.view.player(s, mut v, vp)
@@ -255,7 +290,7 @@ pub fn draw(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
         if s.finding { bloodlive.view.find(s, mut v, vp) }
         toast(s, mut v)
         if s.sparks.len() > 0 {
-            v.stack("fx", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => bloodlive.fx.sparks(mut v, s.sparks, s.t, vp.w, vp.h) }
+            v.stack("fx", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v => bloodlive.fx.sparks(mut v, s.sparks, if sk.sharp { sk.live } else { 0xFFFFFF }, s.t, vp.w, vp.h) }
         }
     }
 }

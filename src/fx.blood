@@ -11,8 +11,14 @@ pub fn rise(age: f32, i: u64) -> f32 { out_cubic((age - 0.04 * i.to_f32()) / 0.5
 /// CountUp: `n` on its way up from zero.
 pub fn count_up(n: u64, age: f32) -> u64 { (n.to_f32() * out_cubic(age / 1.1)).to_u64() }
 
-priv fn glyph<M>(mut v: ui.View<M>, ix: u64, c: u32, size: f32, face: u8, ink: ui.Color, p: f32) {
-    if c == 32 { v.rect("s$ix", ui.Box { w: bloodlive.theme.fixed(size * 0.25), h: bloodlive.theme.fixed(1.0) }); return }
+/// The width of a space, which a text of its own would lose.
+priv fn word_gap<M>(mut v: ui.View<M>, size: f32, face: u8) -> f32 {
+    let f = bloodlive.theme.font(size, face)
+    std.num.max(v.measure_text("n n", f) - v.measure_text("nn", f), size * 0.2)
+}
+
+priv fn glyph<M>(mut v: ui.View<M>, ix: u64, c: u32, size: f32, face: u8, space: f32, ink: ui.Color, p: f32) {
+    if c == 32 { v.rect("s$ix", ui.Box { w: bloodlive.theme.fixed(space), h: bloodlive.theme.fixed(1.0) }); return }
     let ch: str = ""
     bloodlive.text.push_char(mut ch, c)
     let st = ui.Style { font: bloodlive.theme.font(size, face), color: .Some(ink), opacity: p }
@@ -23,12 +29,13 @@ priv fn glyph<M>(mut v: ui.View<M>, ix: u64, c: u32, size: f32, face: u8, ink: u
 }
 
 /// SplitText: letters rise in one after another.
-pub fn split<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, age: f32) {
-    let ink = bloodlive.theme.ink(bloodlive.theme.TEXT)
+pub fn split<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, rgb: u32, age: f32) {
+    let ink = bloodlive.theme.ink(rgb)
+    let space = word_gap(mut v, size, face)
     v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(size * 1.3) }) { mut v =>
         let i: u64 = 0
         for c in s.chars() {
-            glyph(mut v, i, c, size, face, ink, out_cubic((age - 0.022 * i.to_f32()) / 0.55))
+            glyph(mut v, i, c, size, face, space, ink, out_cubic((age - 0.022 * i.to_f32()) / 0.55))
             i += 1
         }
     }
@@ -41,12 +48,13 @@ pub fn shiny<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, base: 
     for _c in s.chars() { n += 1 }
     let phase = ((t / 2.5) - std.f64.floor(t / 2.5)).to_f32()
     let head = phase * (n.to_f32() + 16.0) - 8.0
+    let space = word_gap(mut v, size, face)
     v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(size * 1.3) }) { mut v =>
         let i: u64 = 0
         for c in s.chars() {
             let d = std.f32.abs(i.to_f32() - head) / 5.0
             let ink = ui.Color.mix_srgb(bloodlive.theme.ink(base), bloodlive.theme.ink(0xFFFFFF), clamp(1.0 - d))
-            glyph(mut v, i, c, size, face, ink, 1.0)
+            glyph(mut v, i, c, size, face, space, ink, 1.0)
             i += 1
         }
     }
@@ -105,13 +113,13 @@ pub struct Spark { pub x: f32, pub y: f32, pub born: f64 }
 
 pub const SPARK_LIFE: f64 = 0.42
 
-pub fn sparks<M>(mut v: ui.View<M>, list: Vec<Spark>, t: f64, w: f32, h: f32) {
+pub fn sparks<M>(mut v: ui.View<M>, list: Vec<Spark>, rgb: u32, t: f64, w: f32, h: f32) {
     v.canvas("sparks", ui.Size { w, h }) { mut c, _ =>
         for s in list {
             let p = ((t - s.born) / SPARK_LIFE).to_f32()
             if p < 0.0 || p >= 1.0 { continue }
             let e = p * (2.0 - p)
-            let st = ui.canvas.StrokeStyle { width: 2.0, ink: bloodlive.theme.tint(0xFFFFFF, 1.0 - p), caps: ui.CAP_ROUND }
+            let st = ui.canvas.StrokeStyle { width: 2.0, ink: bloodlive.theme.tint(rgb, 1.0 - p), caps: ui.CAP_ROUND }
             for i in 0..8u64 {
                 let a = i.to_f32() * 0.785398
                 let near = 6.0 + e * 16.0
@@ -150,20 +158,19 @@ priv fn channel(rgb: u32, shift: u32) -> f32 { ((rgb >> shift) & 255).to_f32() }
 
 priv fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a)); t * t * (3.0 - 2.0 * t) }
 
-priv fn put(mut px: Vec<u8>, at: u64, r: f32, g: f32, b: f32, x: u64, y: u64) {
+priv fn put(mut px: Vec<u8>, ground: u32, light: u32, a: f32, x: u64, y: u64) {
     // A small ordered dither hides the steps between neighbouring dark shades.
     let d = ((x * 5 + y * 3) % 8).to_f32() / 8.0
-    px[at] = (r + d).to_u8()
-    px[at + 1] = (g + d).to_u8()
-    px[at + 2] = (b + d).to_u8()
+    let at = (y * SKY_W + x) * 4
+    for i in 0..3u64 {
+        let shift = 16 - i.to_u32() * 8
+        px[at + i] = (channel(ground, shift) * (1.0 - a) + channel(light, shift) * a + d).to_u8()
+    }
     px[at + 3] = 255
 }
 
-/// Aurora: a curtain of pale light hanging from the top edge, RGBA, `t` in seconds.
-pub fn aurora(mut px: Vec<u8>, t: f32) {
-    let br = channel(bloodlive.theme.BG, 16)
-    let bg = channel(bloodlive.theme.BG, 8)
-    let bb = channel(bloodlive.theme.BG, 0)
+/// Aurora: a curtain of light hanging from the top edge, RGBA, `t` in seconds.
+pub fn aurora(mut px: Vec<u8>, ground: u32, light: u32, t: f32) {
     for x in 0..SKY_W {
         let u = x.to_f32() / SKY_W.to_f32()
         let n = noise(u * 2.3 + t * 0.11) * 0.62 + noise(u * 5.1 - t * 0.17 + 40.0) * 0.38
@@ -172,13 +179,13 @@ pub fn aurora(mut px: Vec<u8>, t: f32) {
             let up = 1.0 - y.to_f32() / SKY_H.to_f32()
             let level = 0.6 * (up * 2.0 - lift + 0.1)
             let a = smooth(-0.05, 0.75, level) * clamp(level) * 0.30
-            put(mut px, (y * SKY_W + x) * 4, br * (1.0 - a) + 226.0 * a, bg * (1.0 - a) + 229.0 * a, bb * (1.0 - a) + 238.0 * a, x, y)
+            put(mut px, ground, light, a, x, y)
         }
     }
 }
 
-/// Silk: slow diagonal folds of graphite cloth.
-pub fn silk(mut px: Vec<u8>, t: f32) {
+/// Silk: slow diagonal folds of cloth.
+pub fn silk(mut px: Vec<u8>, ground: u32, light: u32, t: f32) {
     for y in 0..SKY_H {
         let v = y.to_f32() / SKY_H.to_f32()
         for x in 0..SKY_W {
@@ -186,7 +193,7 @@ pub fn silk(mut px: Vec<u8>, t: f32) {
             let fold = v + 0.03 * std.f32.sin(8.0 * u - t * 0.6)
             let p = 0.6 + 0.4 * std.f32.sin(5.0 * (u + fold + std.f32.cos(3.0 * u + 5.0 * fold) + 0.02 * t) + std.f32.sin(20.0 * (u + fold - 0.1 * t) * 0.18))
             let k = p * p * 0.34
-            put(mut px, (y * SKY_W + x) * 4, 11.0 + 92.0 * k, 11.0 + 93.0 * k, 12.0 + 97.0 * k, x, y)
+            put(mut px, ground, light, k * 0.43, x, y)
         }
     }
 }

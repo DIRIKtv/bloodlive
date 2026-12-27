@@ -1,0 +1,27 @@
+namespace bloodlive
+
+priv struct Still { pub id: ui.ImageId }
+
+priv fn still(s: Still, mut v: ui.View<u64>) { v.image("p", ui.Size { w: 200.0, h: 100.0 }, s.id) }
+
+test "a new moving picture reaches a page that has not changed" {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(200.0, 100.0, "still", .Dark, .Headless {})
+        // Machines without any graphics driver cannot open one.
+        if !sh.is_open() { return }
+        let w = ui.Scene.open<u64>(16, 200.0, 100.0)
+        let slot = ui.ExternalSlot { raw: 2 }
+        let s = Still { id: stream(mut sh, ui.ImageId.none(), slot, b"\xff\x00\x00\xff", 1, 1) }
+        let first = w.step_with(s, mut sh, ui.OutlineText {}, still)
+        let _ = sh.present(mut w, first, false)
+        let px = Vec.filled<u8>(sh.pixel_size().byte_len(), 0)
+        for frame in [b"\x00\xff\x00\xff", b"\xff\x00\x00\xff", b"\x00\xff\x00\xff"] {
+            assert stream(mut sh, s.id, slot, frame, 1, 1) == s.id
+            let _ = repaint(mut sh, mut w)
+            assert sh.core.gpu.error is .None
+            assert sh.read_pixels(mut px) == px.len()
+            assert px[1] == frame[1]
+        }
+        sh.close()
+    }
+}

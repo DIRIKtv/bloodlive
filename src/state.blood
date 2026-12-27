@@ -51,6 +51,7 @@ pub enum Msg {
     Refresh
     Edit(u64)
     Remove(u64)
+    Theme(u64)
     Backdrop(u64)
     Calm(bool)
     Software(bool)
@@ -161,8 +162,10 @@ pub struct State {
 }
 
 pub const FREE_LIST: str = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 pub const ASPECTS: [str; 4] = ["Fit", "16:9", "4:3", "Fill"]
+
+pub fn State.skin(s: State) -> bloodlive.theme.Skin { bloodlive.theme.skin(s.cfg.theme) }
 
 /// Seconds since the page appeared; large when motion is reduced, so everything has arrived.
 pub fn State.age(s: State) -> f32 { if s.cfg.calm { 99.0 } else { (s.t - s.since).to_f32() } }
@@ -519,6 +522,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 } else if was != s.cfg.active { s.loading = true; s.todo.push(.Load { fresh: false }) }
             }
         }
+        .Theme(k) => { s.cfg.theme = k; s.todo.push(.Save) }
         .Backdrop(b) => { s.cfg.backdrop = b; s.todo.push(.Save) }
         .Calm(c) => { s.cfg.calm = c; s.todo.push(.Save) }
         .Software(x) => {

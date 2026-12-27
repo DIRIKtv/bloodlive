@@ -121,3 +121,13 @@ pub fn hash(s: str) -> u64 {
     for i in 0..s.len() { h = (h ^ s.byte(i).to_u64()) * 1099511628211 }
     h
 }
+
+/// `s` in capitals, as far as the Latin letters of western Europe go.
+pub fn upper(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let low = (c >= 97 && c <= 122) || (c >= 224 && c <= 254 && c != 247)
+        push_char(mut out, if low { c - 32 } else { c })
+    }
+    out
+}
