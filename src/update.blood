@@ -74,7 +74,13 @@ pub fn plain_notes(notes: str) -> Vec<str> {
     out
 }
 
-priv fn up_from(path: str) -> str { std.path.parent(path) ?? "" }
+/// The folder `path` is in, whichever slashes it is written with. Windows gives the program's own
+/// path with backslashes, which `std.path.parent` reads as one long name.
+fn up_from(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { cut = i } }
+    path[0..cut].clone()
+}
 
 /// The folder or app that holds `exe`, which a new version takes the place of.
 priv fn home_of(exe: str) -> str {
@@ -87,6 +93,8 @@ priv fn home_of(exe: str) -> str {
 /// ".old", which every system allows, and are swept away at the next start. Says what went wrong, or nothing.
 pub fn unpack(pack: str, exe: str, windows: str) -> str needs { std.sys.Process, std.sys.Fs, bloodlive.native.Sys } {
     let home = home_of(exe)
+    // Without a folder the files would land wherever the app was started from.
+    if home.is_empty() { return "This copy of BloodLive could not be found on disk." }
     let app = home.ends_with(".app")
     let stage = std.path.join(if app { up_from(home) } else { home.clone() }, ".bloodlive-new")
     let _ = try std.sys.Fs.remove_tree(stage)

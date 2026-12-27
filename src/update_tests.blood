@@ -42,3 +42,10 @@ test "a new version swaps in under the old name and the old files can be swept" 
         assert !std.sys.Fs.exists("/app/LICENSE.old")?
     }
 }
+
+test "the program's folder is found with either kind of slash" {
+    assert up_from("C:\\Apps\\BloodLive\\BloodLive.exe") == "C:\\Apps\\BloodLive"
+    assert up_from("C:\\Apps/BloodLive/BloodLive.exe") == "C:\\Apps/BloodLive"
+    assert up_from("/opt/bloodlive/bloodlive") == "/opt/bloodlive"
+    assert up_from("BloodLive.exe") == ""
+}

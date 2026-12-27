@@ -132,13 +132,16 @@ priv fn front(list: Vec<str>, item: str, most: u64) -> Vec<str> {
 /// The app's own folders. `BLOODLIVE_HOME` moves both, for tests and portable installs.
 pub struct Dirs { pub config: str, pub cache: str, pub tapes: str }
 
+/// This folder is shown to people, so it is written the way their system writes it.
+priv fn native_slashes(path: str) -> str { if std.os.target() is .Windows { path.replace("/", "\\") } else { path.clone() } }
+
 pub fn dirs() -> Dirs needs { std.sys.Env } {
     if std.sys.Env.var("BLOODLIVE_HOME") is .Some(home) {
-        if !home.is_empty() { return Dirs { config: home.clone(), cache: std.path.join(home, "cache"), tapes: std.path.join(home, "recordings") } }
+        if !home.is_empty() { return Dirs { config: home.clone(), cache: std.path.join(home, "cache"), tapes: native_slashes(std.path.join(home, "recordings")) } }
     }
     let home = std.sys.home_dir() ?? "."
     Dirs {
-        tapes: std.path.join(home, if std.os.target() is .MacOs { "Movies/BloodLive" } else { "Videos/BloodLive" })
+        tapes: native_slashes(std.path.join(home, if std.os.target() is .MacOs { "Movies/BloodLive" } else { "Videos/BloodLive" }))
         config: std.path.join(std.sys.config_dir() ?? ".", "BloodLive")
         cache: std.path.join(std.sys.cache_dir() ?? ".", "BloodLive/cache")
     }
