@@ -6,6 +6,7 @@ namespace bloodlive.icon
 pub enum Icon {
     Home, Tv, Guide, Sliders, Search, Heart, HeartFull, Play, Pause, Prev, Next, Volume, Muted, Expand, Shrink
     Close, Plus, Check, Left, Right, Refresh, Trash, List, Captions, Audio, Ratio, Folder, Link, User, Alert, Clock, Pip, Pencil
+    Rec, Back, Ahead, Grid, Film, Eye, EyeOff, Square, Pulse, Down, Gauge
 }
 
 /// Pen: grid scale and stroke.
@@ -78,6 +79,61 @@ pub fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
     let k = size / 24.0
     let p = Pen { k, st: ui.canvas.StrokeStyle { width: std.num.max(1.9 * k, 1.35), ink, caps: ui.CAP_ROUND } }
     match icon {
+        .Rec => {
+            arc(mut c, p, 12.0, 12.0, 8.5, 0.0, 6.2832)
+            let dot = Pen { k, st: ui.canvas.StrokeStyle { width: 8.0 * k, ink, caps: ui.CAP_ROUND } }
+            l(mut c, dot, 11.95, 12.0, 12.05, 12.0)
+        }
+        .Back => {
+            arc(mut c, p, 12.0, 12.5, 8.0, 3.7, 8.9)
+            l(mut c, p, 4.6, 3.6, 4.6, 8.6)
+            l(mut c, p, 4.6, 8.6, 9.6, 8.6)
+        }
+        .Ahead => {
+            arc(mut c, p, 12.0, 12.5, 8.0, 0.52, 5.72)
+            l(mut c, p, 19.4, 3.6, 19.4, 8.6)
+            l(mut c, p, 19.4, 8.6, 14.4, 8.6)
+        }
+        .Grid => {
+            box(mut c, p, 3.0, 3.0, 7.5, 7.5, 1.5)
+            box(mut c, p, 13.5, 3.0, 7.5, 7.5, 1.5)
+            box(mut c, p, 3.0, 13.5, 7.5, 7.5, 1.5)
+            box(mut c, p, 13.5, 13.5, 7.5, 7.5, 1.5)
+        }
+        .Film => {
+            box(mut c, p, 3.0, 4.0, 18.0, 16.0, 2.5)
+            l(mut c, p, 7.5, 4.0, 7.5, 20.0)
+            l(mut c, p, 16.5, 4.0, 16.5, 20.0)
+            l(mut c, p, 3.0, 9.3, 7.5, 9.3)
+            l(mut c, p, 3.0, 14.7, 7.5, 14.7)
+            l(mut c, p, 16.5, 9.3, 21.0, 9.3)
+            l(mut c, p, 16.5, 14.7, 21.0, 14.7)
+        }
+        .Eye | .EyeOff => {
+            c.cubic_bezier(pt(p, 2.0, 12.0), pt(p, 6.0, 4.0), pt(p, 18.0, 4.0), pt(p, 22.0, 12.0), p.st)
+            c.cubic_bezier(pt(p, 2.0, 12.0), pt(p, 6.0, 20.0), pt(p, 18.0, 20.0), pt(p, 22.0, 12.0), p.st)
+            arc(mut c, p, 12.0, 12.0, 3.0, 0.0, 6.2832)
+            if icon == .EyeOff { l(mut c, p, 4.0, 3.5, 20.0, 20.5) }
+        }
+        .Square => box(mut c, p, 6.0, 6.0, 12.0, 12.0, 2.0)
+        .Pulse => {
+            l(mut c, p, 2.5, 12.0, 7.0, 12.0)
+            l(mut c, p, 7.0, 12.0, 10.0, 4.0)
+            l(mut c, p, 10.0, 4.0, 14.0, 20.0)
+            l(mut c, p, 14.0, 20.0, 17.0, 12.0)
+            l(mut c, p, 17.0, 12.0, 21.5, 12.0)
+        }
+        .Down => {
+            l(mut c, p, 12.0, 3.5, 12.0, 15.0)
+            l(mut c, p, 7.0, 10.5, 12.0, 15.5)
+            l(mut c, p, 17.0, 10.5, 12.0, 15.5)
+            l(mut c, p, 4.0, 20.5, 20.0, 20.5)
+        }
+        .Gauge => {
+            arc(mut c, p, 12.0, 14.0, 9.0, 2.75, 6.68)
+            l(mut c, p, 12.0, 14.0, 16.0, 9.0)
+            l(mut c, p, 3.7, 17.5, 20.3, 17.5)
+        }
         .Home => {
             l(mut c, p, 3.0, 10.5, 12.0, 3.0)
             l(mut c, p, 12.0, 3.0, 21.0, 10.5)

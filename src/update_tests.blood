@@ -26,3 +26,19 @@ test "checksums are matched by exact file name" {
     assert sum_of("$sum *a.zip\n", "a.zip") == sum
     assert sum_of("$sum  extra-a.zip\n", "a.zip") == ""
 }
+
+test "a new version swaps in under the old name and the old files can be swept" {
+    provide { std.sys.MemFs } {
+        for (path, text) in [("/app/Player.exe", "old"), ("/app/LICENSE", "old"), ("/app/notes.txt", "mine"), ("/app/.bloodlive-new/BloodLive-9/BloodLive.exe", "new"), ("/app/.bloodlive-new/BloodLive-9/LICENSE", "new"), ("/app/.bloodlive-new/BloodLive-9/fonts/A.ttf", "new")] {
+            std.sys.Fs.make_dir_all(up_from(path))?
+            std.sys.write_text(path, text)?
+        }
+        assert swap("/app/.bloodlive-new", "/app", "/app/Player.exe", false) == ""
+        assert std.sys.Fs.read_text("/app/Player.exe")? == "new"
+        assert std.sys.Fs.read_text("/app/LICENSE.old")? == "old"
+        assert std.sys.Fs.read_text("/app/fonts/A.ttf")? == "new"
+        assert std.sys.Fs.read_text("/app/notes.txt")? == "mine"
+        sweep("/app/Player.exe")
+        assert !std.sys.Fs.exists("/app/LICENSE.old")?
+    }
+}

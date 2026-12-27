@@ -170,55 +170,189 @@ priv fn source(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, i: u64, w: f32
     }
 }
 
+/// A setting with a few values to choose from.
+priv fn pick(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, name: str, about: str, names: [str], now: u64, w: f32, send: |u64| -> bloodlive.Msg) {
+    // The choices take the room they need; the words get the rest.
+    let wide: f32 = 8.0
+    for n in names { wide += v.measure_text(n, bloodlive.theme.font(13.5, bloodlive.theme.SEMIBOLD)) + 32.0 }
+    let room = w - 44.0 - wide - 18.0
+    v.row(key, ui.Box { h: bloodlive.theme.fixed(74.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+        words(sk, mut v, name, about, room)
+        v.space()
+        choices(sk, mut v, "c", names, [], now, "set-$key") { i => send(i) }
+    }
+}
+
+/// The name of a setting and what it does.
+priv fn words(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, name: str, about: str, room: f32) {
+    v.col("t", ui.Box { w: bloodlive.theme.fixed(room), h: .Hug, gap: 2.0 }) { mut v =>
+        bloodlive.theme.line(mut v, "n", name, 15.0, bloodlive.theme.MEDIUM, sk.text, room)
+        if !about.is_empty() { bloodlive.theme.line(mut v, "a", about, 13.0, bloodlive.theme.REGULAR, sk.muted, room) }
+    }
+}
+
+/// A setting that is changed elsewhere, or a thing to do, with its buttons.
+priv fn deed(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, name: str, about: str, w: f32, taken: f32, end: |mut ui.View<bloodlive.Msg>| -> ()) {
+    v.row(key, ui.Box { h: bloodlive.theme.fixed(74.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 22.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        words(sk, mut v, name, about, w - 56.0 - taken)
+        v.space()
+        end(mut v)
+    }
+}
+
+priv fn switch(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, k: bloodlive.Knob, key: str, name: str, about: str, w: f32) {
+    let on = s.knob(k) != 0
+    toggle(s.skin(), mut v, key, name, about, on, .Knob(k, if on { 0 } else { 1 }), w)
+}
+
+/// Which of `values` is set; a value from an older version picks none.
+priv fn place(values: [u64], now: u64) -> u64 {
+    for i in 0..values.len() { if values[i] == now { return i } }
+    99
+}
+
 pub fn settings(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let sk = s.skin()
-    let w = std.f32.floor(std.num.min(vp.w - EDGE * 2.0, 760.0))
+    let w = std.f32.floor(std.num.min(vp.w - EDGE * 2.0, 820.0))
     let age = s.age()
-    v.scroll("settings", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
+    v.scroll("settings-${s.tab}", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
         v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
-            v.row("st", ui.Box { h: bloodlive.theme.fixed(44.0), align: .Center }) { mut v =>
-                bloodlive.fx.split(mut v, "t", sk.cap("Sources"), 26.0, bloodlive.theme.SEMIBOLD, sk.text, age)
-                v.space()
-                button(sk, mut v, "add", .Some(.Plus), "Add source", .Quiet, .Go(.Welcome))
-            }
-            v.col("sources", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1))) }) { mut v =>
-                for i in 0..s.cfg.sources.len() {
-                    if i > 0 { rule(sk, mut v, "r$i") }
-                    source(s, mut v, i, w)
+            choices(sk, mut v, "tabs", ["Sources", "Look", "Playback", "Subtitles", "Recording", "App"], [], s.tab, "tab-pill") { i => .Tab(i) }
+            let plate = v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1)))
+            match s.tab {
+                0 => sources_tab(s, mut v, w, plate)
+                1 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => look_tab(s, mut v, w) }
+                2 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => play_tab(s, mut v, w) }
+                3 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => subs_tab(s, mut v, w) }
+                4 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => record_tab(s, mut v, w) }
+                _ => {
+                    v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => app_tab(s, mut v, w) }
+                    bloodlive.theme.say(mut v, "ver", "BloodLive ${bloodlive.VERSION}", 13.0, bloodlive.theme.REGULAR, sk.muted)
                 }
             }
-            space(mut v, "g1", 8.0)
-            bloodlive.fx.split(mut v, "lt", sk.cap("Look"), 26.0, bloodlive.theme.SEMIBOLD, sk.text, age)
-            v.col("look", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 3))) }) { mut v =>
-                v.row("theme", ui.Box { h: bloodlive.theme.fixed(74.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
-                    bloodlive.theme.say(mut v, "n", "Theme", 15.0, bloodlive.theme.MEDIUM, sk.text)
-                    v.space()
-                    choices(sk, mut v, "c", ["Charcoal", "Blood"], [], s.cfg.theme, "theme-pill") { i => .Theme(i) }
-                }
-                rule(sk, mut v, "r0")
-                v.row("bg", ui.Box { h: bloodlive.theme.fixed(74.0), align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
-                    bloodlive.theme.say(mut v, "n", "Backdrop", 15.0, bloodlive.theme.MEDIUM, sk.text)
-                    v.space()
-                    choices(sk, mut v, "c", ["Plain", "Silk", "Aurora"], [], s.cfg.backdrop, "sky-pill") { i => .Backdrop(i) }
-                }
-                rule(sk, mut v, "r")
-                toggle(sk, mut v, "calm", "Reduce motion", "Stops the backdrop, entrances and moving highlights.", s.cfg.calm, .Calm(!s.cfg.calm), w)
-            }
-            space(mut v, "g2", 8.0)
-            bloodlive.fx.split(mut v, "pt", sk.cap("Playback"), 26.0, bloodlive.theme.SEMIBOLD, sk.text, age)
-            v.col("play", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 5))) }) { mut v =>
-                toggle(sk, mut v, "hw", "Decode on the graphics card", "Uses less power. Turn it off if the picture breaks up or stays black.", !s.cfg.software, .Software(!s.cfg.software), w)
-                if !s.has_player {
-                    rule(sk, mut v, "r")
-                    v.row("miss", ui.Box { h: bloodlive.theme.fixed(60.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
-                        bloodlive.icon.show(mut v, "i", .Alert, 17.0, bloodlive.theme.ink(0xFF8086))
-                        bloodlive.theme.say(mut v, "t", "libmpv is not installed, so channels cannot play. See the README.", 14.0, bloodlive.theme.MEDIUM, 0xFFB4B8)
-                    }
-                }
-            }
-            space(mut v, "g3", 6.0)
-            bloodlive.theme.say(mut v, "ver", "BloodLive ${bloodlive.VERSION}", 13.0, bloodlive.theme.REGULAR, sk.muted)
         } }
+    }
+}
+
+priv fn sources_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, plate: ui.StyleId) {
+    let sk = s.skin()
+    v.col("sources", ui.Box { h: .Hug, style: plate }) { mut v =>
+        for i in 0..s.cfg.sources.len() {
+            if i > 0 { rule(sk, mut v, "r$i") }
+            source(s, mut v, i, w)
+        }
+        if s.cfg.sources.len() > 0 { rule(sk, mut v, "ra") }
+        v.row("add", ui.Box { h: bloodlive.theme.fixed(66.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v => button(sk, mut v, "b", .Some(.Plus), "Add source", .Quiet, .Go(.Welcome)) }
+    }
+    let acc = if s.account is .Some(a) {
+        let used = if a.most > 0 { "${s.in_use()} of ${a.most} ${if a.most == 1 { "stream" } else { "streams" }} in use" } else { "${s.in_use()} streams in use" }
+        let left = if s.days_left() is .Some(d) { if d < 0 { ", subscription ended" } else if d == 1 { ", 1 day left" } else { ", $d days left" } } else { "" }
+        "$used$left"
+    } else { "What is playing, and which channels gave trouble." }
+    v.col("more", ui.Box { h: .Hug, style: plate }) { mut v =>
+        deed(sk, mut v, "health", "Stream health", acc, w, 110.0) { mut v => button(sk, mut v, "b", .Some(.Pulse), "Open", .Quiet, .Go(.Health)) }
+        rule(sk, mut v, "r0")
+        switch(s, mut v, .Tidy, "tidy", "Tidy channel names", "Turns \"US| ESPN ᴴᴰ\" into \"ESPN\" with a small HD mark.", w)
+        rule(sk, mut v, "r1")
+        pick(sk, mut v, "days", "Guide", "How far ahead it reaches. More takes longer to load.", ["1 day", "3 days", "7 days"], place([1, 3, 7], s.cfg.guide_days), w) { i => .Knob(.Days, [1u64, 3, 7][i]) }
+        rule(sk, mut v, "r2")
+        switch(s, mut v, .Guard, "guard", "Warn before the stream limit", "Asks before opening more streams than your provider allows.", w)
+        rule(sk, mut v, "r3")
+        switch(s, mut v, .Remind, "remind", "Subscription countdown", "Shows the days left on Home from two weeks before the end.", w)
+    }
+}
+
+priv fn look_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    pick(sk, mut v, "theme", "Theme", "", ["Charcoal", "Blood"], s.cfg.theme, w) { i => .Theme(i) }
+    rule(sk, mut v, "r0")
+    pick(sk, mut v, "bg", "Backdrop", "", ["Plain", "Silk", "Aurora"], s.cfg.backdrop, w) { i => .Backdrop(i) }
+    rule(sk, mut v, "r1")
+    switch(s, mut v, .Ambient, "glow", "Ambient glow", "Lets the colors of the picture spill onto the black bars around it.", w)
+    rule(sk, mut v, "r2")
+    toggle(sk, mut v, "calm", "Reduce motion", "Stops the backdrop, entrances and moving highlights.", s.cfg.calm, .Calm(!s.cfg.calm), w)
+}
+
+priv fn play_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    if !s.has_player {
+        v.row("miss", ui.Box { h: bloodlive.theme.fixed(60.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(22.0, 0.0) }) { mut v =>
+            bloodlive.icon.show(mut v, "i", .Alert, 17.0, bloodlive.theme.ink(0xFF8086))
+            bloodlive.theme.say(mut v, "t", "libmpv is not installed, so channels cannot play. See the README.", 14.0, bloodlive.theme.MEDIUM, 0xFFB4B8)
+        }
+        rule(sk, mut v, "r")
+    }
+    pick(sk, mut v, "rewind", "Rewind live TV", "Minutes kept on disk while you watch.", ["Off", "15 min", "30 min", "1 hour"], place([0, 15, 30, 60], s.cfg.rewind), w) { i => .Knob(.Rewind, [0u64, 15, 30, 60][i]) }
+    rule(sk, mut v, "r0")
+    switch(s, mut v, .Level, "level", "Even out loudness", "Quiet talk comes up and loud adverts come down.", w)
+    rule(sk, mut v, "r1")
+    switch(s, mut v, .Smooth, "smooth", "Smoother upscaling", "Better edges on streams smaller than your window.", w)
+    rule(sk, mut v, "r2")
+    pick(sk, mut v, "sharpen", "Sharpen", "For soft streams below 1080p.", ["Off", "Light", "Strong"], s.cfg.sharpen, w) { i => .Knob(.Sharpen, i) }
+    rule(sk, mut v, "r3")
+    let on = !s.cfg.software
+    toggle(sk, mut v, "hw", "Decode on the graphics card", "Uses less power. Turn it off if the picture breaks up or stays black.", on, .Knob(.Software, if on { 1 } else { 0 }), w)
+    rule(sk, mut v, "r4")
+    switch(s, mut v, .Resume, "resume", "Resume the last channel", "Starts playing it as soon as BloodLive opens.", w)
+}
+
+priv fn subs_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    // A piece of a picture, with a line of subtitles the way they will look.
+    let tall: f32 = 210.0
+    v.col("show", ui.Box { h: bloodlive.theme.fixed(tall), align: .Center, justify: .End, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: bloodlive.theme.ink(0x5B6570), to: bloodlive.theme.ink(0x23282E) }), clip_children: true }), pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 14.0 + s.cfg.sub_lift.to_f32() * (tall - 70.0) / 100.0 } }) { mut v =>
+        let size = 21.0 * s.cfg.sub_size.to_f32() / 100.0
+        let st = v.style(ui.Style { bg: .Some(bloodlive.theme.tint(0x000000, if s.cfg.sub_plate { 0.69 } else { 0.0 })), pad: ui.Insets.xy(8.0, 2.0) })
+        v.stack("line", ui.Box { w: .Hug, h: .Hug, style: st }) { mut v =>
+            bloodlive.theme.say(mut v, "t", "This is how subtitles look.", size, bloodlive.theme.SEMIBOLD, bloodlive.player.INK_RGB[std.num.min(s.cfg.sub_ink, 4)])
+        }
+    }
+    v.describe_image("How subtitles will look")
+    pick(sk, mut v, "ink", "Color", "", bloodlive.player.INKS, s.cfg.sub_ink, w) { i => .Knob(.SubInk, i) }
+    rule(sk, mut v, "r0")
+    deed(sk, mut v, "size", "Size", "${s.cfg.sub_size}%", w, 270.0) { mut v => slider(sk, mut v, "s", "Subtitle size", (s.cfg.sub_size.to_f32() - 50.0) / 200.0, 260.0) { x => .Knob(.SubSize, 50 + (x * 20.0 + 0.5).to_u64() * 10) } }
+    rule(sk, mut v, "r1")
+    deed(sk, mut v, "lift", "Height", if s.cfg.sub_lift == 0 { "At the bottom" } else { "${s.cfg.sub_lift}% up from the bottom" }, w, 270.0) { mut v => slider(sk, mut v, "s", "Subtitle height", s.cfg.sub_lift.to_f32() / 85.0, 260.0) { x => .Knob(.SubLift, (x * 17.0 + 0.5).to_u64() * 5) } }
+    rule(sk, mut v, "r2")
+    switch(s, mut v, .SubPlate, "plate", "Dark plate", "Puts a dark box behind the words instead of an outline.", w)
+}
+
+priv fn record_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    deed(sk, mut v, "dir", "Folder", if s.cfg.record_dir.is_empty() { "BloodLive, in your videos folder" } else { s.cfg.record_dir.clone() }, w, 230.0) { mut v =>
+        button(sk, mut v, "open", .None, "Open", .Quiet, .OpenTapes)
+        button(sk, mut v, "pick", .Some(.Folder), "Change", .Quiet, .Choose("record"))
+    }
+    rule(sk, mut v, "r0")
+    pick(sk, mut v, "lead", "Start early", "For programmes that begin ahead of time.", ["On time", "1 min", "3 min", "5 min"], place([0, 1, 3, 5], s.cfg.lead), w) { i => .Knob(.Lead, [0u64, 1, 3, 5][i]) }
+    rule(sk, mut v, "r1")
+    pick(sk, mut v, "trail", "End late", "For programmes that run over.", ["On time", "3 min", "10 min", "30 min"], place([0, 3, 10, 30], s.cfg.trail), w) { i => .Knob(.Trail, [0u64, 3, 10, 30][i]) }
+}
+
+priv fn app_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    switch(s, mut v, .Startup, "startup", "Open when the computer starts", "", w)
+    rule(sk, mut v, "r0")
+    let state = match s.updating {
+        3 => "The new version is in place. Restart to use it."
+        4 => "This is the newest version."
+        _ => if s.newest is .Some(r) { "Version ${r.version} is out." } else { "Asks GitHub for the newest version, and sends nothing about you." }
+    }
+    deed(sk, mut v, "update", "Updates", state, w, if s.newest.is_some() { 330.0 } else { 150.0 }) { mut v =>
+        if s.newest.is_some() { link(sk, mut v, "w", "What's new", "Show what changed", .Notes) }
+        update_button(s, mut v)
+    }
+    rule(sk, mut v, "r1")
+    switch(s, mut v, .Updates, "auto", "Look for updates once a day", "Nothing is installed before you say so.", w)
+    rule(sk, mut v, "r2")
+    deed(sk, mut v, "backup", "Backup", "One file with everything, your provider logins included.", w, 260.0) { mut v =>
+        button(sk, mut v, "out", .None, "Save a copy", .Quiet, .Backup)
+        button(sk, mut v, "in", .None, "Restore", .Quiet, .Restore)
+    }
+    rule(sk, mut v, "r3")
+    let shared = !s.cfg.sync_dir.is_empty()
+    deed(sk, mut v, "sync", "Sync", if shared { s.cfg.sync_dir.clone() } else { "Pick a folder your computers share, such as one in OneDrive or Dropbox." }, w, 200.0) { mut v =>
+        if shared { button(sk, mut v, "off", .None, "Stop", .Quiet, .SyncOff) } else { button(sk, mut v, "on", .Some(.Folder), "Choose", .Quiet, .Choose("sync")) }
     }
 }
 

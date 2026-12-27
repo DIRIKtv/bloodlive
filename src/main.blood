@@ -2,22 +2,16 @@
 /// the loop that joins the pieces: worker threads, mpv, and the views.
 namespace bloodlive
 
-const SKY: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
-const VIDEO: ui.ExternalSlot = ui.ExternalSlot { raw: 2 }
 /// Logos kept on the graphics card at once.
 const LOGO_LIMIT: u64 = 200
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks, std.tasks.Tasks = std.tasks.PoolTasks } { run() }
+        provide { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks, std.tasks.Tasks = std.tasks.PoolTasks } {
+            if terminal() is .Some(code) { return code }
+            run()
+        }
     }
-}
-
-/// The word after a flag on the command line.
-priv fn flag(name: str) -> Option<str> needs { std.sys.Env } {
-    let args = std.os.args()
-    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }
-    .None
 }
 
 /// Puts the app in the state a picture asks for once the channels are in: `--page` takes a page
@@ -45,15 +39,6 @@ priv fn pose(mut s: State, name: str) {
     }
 }
 
-/// Two numbers from a flag such as `--size 980x640`.
-priv fn pair(name: str, a: u64, b: u64) -> (f32, f32) needs { std.sys.Env } {
-    let text = flag(name) ?? ""
-    let at = text.find("x") ?? return (a.to_f32(), b.to_f32())
-    ((text[0..at].parse_u64() ?? a).to_f32(), (text[at + 1..text.len()].parse_u64() ?? b).to_f32())
-}
-
-priv fn has_flag(name: str) -> bool needs { std.sys.Env } { std.os.args().contains(name) }
-
 /// Puts a theme's typeface in the slots the pages write with.
 priv fn fonts(mut sh: ui.Window, dir: str, theme: u64) needs { ui.WindowHost, std.sys.Fs } {
     let names: [str; 5] = if theme == 1 { ["OpenMono-Regular", "OpenMono-Medium", "OpenMono-Bold", "OpenMono-Bold", "Anton-Regular"] }
@@ -76,53 +61,75 @@ priv fn guide_url(s: State) -> str {
     if s.cfg.sources[i].epg.is_empty() { s.lib.epg.clone() } else { s.cfg.sources[i].epg.clone() }
 }
 
-/// Channels whose logos are on screen now.
-priv fn on_screen(s: State) -> Vec<u64> {
-    let out: Vec<u64> = []
-    if s.current is .Some(ix) { out.push(ix) }
+/// Addresses of the logos and posters that are on screen now.
+priv fn on_screen(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    let poster = bloodlive.work.POSTER
+    let ch: Vec<u64> = []
+    if s.current is .Some(ix) { ch.push(ix) }
+    if s.clip is .Some(c) { if c.kind == .Past { out.push(c.art.clone()) } else if !c.art.is_empty() { out.push("$poster${c.art}") } }
+    match s.sheet {
+        .Show { ix, at: _ } => ch.push(ix)
+        .Film(i) => out.push("$poster${s.films.titles[i].art}")
+        .Series(i) => out.push("$poster${s.shows.titles[i].art}")
+        .None => {}
+    }
     if s.finding {
-        for i in 0..s.hits.len() { out.push(s.hits[i]) }
-        return out
-    }
-    if s.full {
-        if s.panel { for i in (if s.row > 3 { s.row - 3 } else { 0 })..std.num.min(s.row + 24, s.shown.len()) { out.push(s.shown[i]) } }
-        return out
-    }
-    match s.page {
-        .Home => {
-            for i in 0..std.num.min(s.recents.len(), 8) { out.push(s.recents[i]) }
-            for i in 0..std.num.min(s.favorites.len(), 8) { out.push(s.favorites[i]) }
-            if s.top.len() > 0 {
-                let n: u64 = 0
-                for ix in 0..s.lib.channels.len() { if s.lib.channels[ix].group == s.top[0] && n < 8 { out.push(ix); n += 1 } }
+        for h in s.hits {
+            match h {
+                .Channel(ix) => ch.push(ix)
+                .Show { ix, at: _ } => ch.push(ix)
+                .Film(i) => out.push("$poster${s.films.titles[i].art}")
+                .Series(i) => out.push("$poster${s.shows.titles[i].art}")
             }
         }
-        .Live => {
-            let (cols, _) = bloodlive.view.columns(bloodlive.view.grid_width(s.w))
-            let first = (if s.row > 1 { s.row - 1 } else { 0 }) * cols
-            let rows = (s.h / (bloodlive.view.CARD_H + bloodlive.view.GAP)).to_u64() + 4
-            for i in first..std.num.min(first + rows * cols, s.shown.len()) { out.push(s.shown[i]) }
+    } else if s.full {
+        if s.panel { for i in (if s.row > 3 { s.row - 3 } else { 0 })..std.num.min(s.row + 24, s.shown.len()) { ch.push(s.shown[i]) } }
+        for t in s.tiles { ch.push(t.ix) }
+    } else {
+        match s.page {
+            .Home => {
+                for i in 0..std.num.min(s.recents.len(), 8) { ch.push(s.recents[i]) }
+                for i in 0..std.num.min(s.favorites.len(), 8) { ch.push(s.favorites[i]) }
+                for i in s.unfinished(8) { if !s.seen.list[i].art.is_empty() { out.push("$poster${s.seen.list[i].art}") } }
+                if s.top.len() > 0 {
+                    let n: u64 = 0
+                    for ix in 0..s.lib.channels.len() { if s.lib.channels[ix].group == s.top[0] && n < 8 { ch.push(ix); n += 1 } }
+                }
+            }
+            .Live => {
+                let (cols, _) = bloodlive.view.columns(bloodlive.view.grid_width(s.w))
+                let first = (if s.row > 1 { s.row - 1 } else { 0 }) * cols
+                let rows = (s.h / (bloodlive.view.CARD_H + bloodlive.view.GAP)).to_u64() + 4
+                for i in first..std.num.min(first + rows * cols, s.shown.len()) { ch.push(s.shown[i]) }
+            }
+            .Guide => {
+                let first = if s.guide_row > 2 { s.guide_row - 2 } else { 0 }
+                for i in first..std.num.min(first + (s.h / bloodlive.view.LANE_H).to_u64() + 5, s.guided.len()) { ch.push(s.guided[i]) }
+            }
+            .Demand => {
+                let (cols, _, tall) = bloodlive.view.poster_columns(bloodlive.view.grid_width(s.w))
+                let first = (if s.demand_row > 1 { s.demand_row - 1 } else { 0 }) * cols
+                for i in first..std.num.min(first + ((s.h / tall).to_u64() + 3) * cols, s.posters.len()) {
+                    out.push("$poster${if s.series { s.shows.titles[s.posters[i]].art.clone() } else { s.films.titles[s.posters[i]].art.clone() }}")
+                }
+            }
+            _ => {}
         }
-        .Guide => {
-            let first = if s.guide_row > 2 { s.guide_row - 2 } else { 0 }
-            for i in first..std.num.min(first + (s.h / bloodlive.view.LANE_H).to_u64() + 5, s.guided.len()) { out.push(s.guided[i]) }
-        }
-        _ => {}
     }
+    for ix in ch { if ix < s.lib.channels.len() { out.push(s.lib.channels[ix].logo.clone()) } }
     out
 }
 
 /// Asks for logos that just came into view, and drops the longest unseen when there are many.
 priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>, tick: u64) needs { ui.WindowHost } {
     let list = on_screen(s)
-    for ix in list {
-        if ix >= s.lib.channels.len() { continue }
-        let url = s.lib.channels[ix].logo.clone()
-        if !url.starts_with("http") { continue }
+    for url in list {
+        if !url.starts_with("http") && !url.starts_with("poster|http") { continue }
         let fresh = !s.logos.contains(url)
         let at = s.logos.ensure(url.clone(), Logo { image: ui.ImageId.none() })
         s.logos.with_value_mut(at) { mut g => g.used = tick }
-        if fresh { let _ = urls.try_send(url) }
+        if fresh { let _ = urls.try_send(url.clone()) }
     }
     let held: u64 = 0
     let oldest: str = ""
@@ -138,30 +145,11 @@ priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>,
     }
 }
 
-/// Shows new RGBA pixels as the moving picture `id`, and returns the id to draw it by. Where the
-/// window has no slots for moving pictures (Linux) an ordinary image is replaced instead.
-pub fn stream(mut sh: ui.Window, id: ui.ImageId, slot: ui.ExternalSlot, px: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
-    if sh.has_cap(ui.CAP_EXTERNAL_TEX) {
-        let _ = sh.upload_external(slot, px, w, h, .Rgba8)
-        return ui.ImageId.external(slot)
-    }
-    let next = sh.replace_image(id, px, w, h)
-    // A failed upload leaves the last picture up.
-    if next.is_none() { id } else { next }
-}
-
 /// Shows the page again with a new moving picture in it. The draw list names the exact picture it was
 /// made with, and one made before an upload is refused, so it is made afresh.
 pub fn repaint<M>(mut sh: ui.Window, mut w: ui.Scene<M>) -> u64 needs { ui.WindowHost } {
     sh.encode(w, ui.engine.FrameKind.Paint)
     sh.present(mut w, ui.engine.FrameKind.Paint, w.wants_frame())
-}
-
-/// "1080p, 50 fps" from what the decoder reports.
-priv fn quality(p: bloodlive.player.Player) -> str {
-    if p.video_h == 0 { return "" }
-    let f = (p.fps + 0.5).to_u64()
-    if f > 0 && f < 300 { "${p.video_h}p, $f fps" } else { "${p.video_h}p" }
 }
 
 priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks, std.tasks.Tasks } {
@@ -175,14 +163,16 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, H
         std.sys.Stdio.eprintln("BloodLive could not open a window. It needs Direct3D 12, Metal or Vulkan.")
         return 2
     }
-    let _ = sh.set_min_size(980.0, 640.0)
+    let _ = sh.set_min_size(MIN_W, MIN_H)
+    let at = bloodlive.native.places()
+    bloodlive.update.sweep(bloodlive.native.exe_path())
     let jobs: std.sync.Channel<bloodlive.work.Job> = std.sync.Channel.unbounded()
     let urls: std.sync.Channel<str> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<bloodlive.work.Done> = std.sync.Channel.unbounded()
     let code: u8 = 0
     scope {
-        let task_a = fork { let out = done.sink(); bloodlive.work.run(dirs.cache, jobs, out); out.release() }
-        let task_b = fork { let out = done.sink(); bloodlive.work.run(dirs.cache, jobs, out); out.release() }
+        let task_a = fork { let out = done.sink(); bloodlive.work.run(dirs.cache, at, jobs, out); out.release() }
+        let task_b = fork { let out = done.sink(); bloodlive.work.run(dirs.cache, at, jobs, out); out.release() }
         let task_c = fork { let out = done.sink(); bloodlive.work.run_logos(dirs.cache, urls, out); out.release() }
         let task_d = fork { let out = done.sink(); bloodlive.work.run_logos(dirs.cache, urls, out); out.release() }
         let task_e = fork { let out = done.sink(); bloodlive.work.run_logos(dirs.cache, urls, out); out.release() }
@@ -199,72 +189,6 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, H
     urls.release()
     done.release()
     code
-}
-
-/// What the picture on screen needs between one frame and the next.
-priv struct Reel {
-    sky: Vec<u8>
-    sky_at: f64 = -1.0
-    sky_kind: u64 = 99
-    slow_at: f64 = -1.0
-    start: u64
-    /// When the last frame was drawn, and whether the system's own loop is holding ours up.
-    drawn: u64 = 0
-    held: bool = false
-    shot: bool
-}
-
-/// Fetches the newest video frame and moves the backdrop on. True when either changed.
-priv fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel) -> bool needs { ui.WindowHost, bloodlive.native.Sys } {
-    let moved = false
-    let view = w.vp()
-    if p.ready() {
-        if p.poll() { w.invalidate() }
-        if s.t - r.slow_at > 0.4 {
-            r.slow_at = s.t
-            p.measure()
-            let q = quality(p)
-            if q != s.quality || p.stalled != s.stalled || p.tracks.len() != s.tracks.len() {
-                s.quality = q
-                s.stalled = p.stalled
-                s.tracks.clear()
-                for t in p.tracks { s.tracks.push(t.clone()) }
-                w.invalidate()
-            }
-        }
-        if s.current.is_some() && p.phase != s.phase { s.phase = p.phase; s.why = p.why.clone(); w.invalidate() }
-        if s.current.is_some() && s.phase == .Playing {
-            let dev = sh.pixel_size()
-            let scale = if view.w > 0.0 && !dev.is_empty() { dev.w.to_f32() / view.w } else { 1.0 }
-            let vw = (if s.full { view.w } else { bloodlive.view.MINI_W }) * scale
-            let vh = (if s.full { view.h } else { bloodlive.view.MINI_H }) * scale
-            // Above 1440p the copy costs more than the detail is worth.
-            let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
-            let pw = (vw * k).to_u64() / 16 * 16
-            if p.draw(pw, (vh * k * pw.to_f32() / (vw * k)).to_u64()) {
-                let id = stream(mut sh, s.video, VIDEO, p.pixels(), p.w, p.h_px)
-                if id != s.video { s.video = id; w.invalidate() }
-                moved = true
-            }
-        }
-    }
-
-    // The backdrop moves thirty times a second while it can be seen.
-    if !s.full && s.cfg.backdrop > 0 {
-        let still = s.cfg.calm || r.shot
-        if r.sky_kind != s.cfg.backdrop || (!still && s.t - r.sky_at > 0.032) {
-            r.sky_at = s.t
-            r.sky_kind = s.cfg.backdrop
-            let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
-            let look = s.skin()
-            let light: u32 = if look.sharp { look.brand } else { 0xE2E5EE }
-            if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut r.sky, look.bg, light, at) } else { bloodlive.fx.silk(mut r.sky, look.bg, light, at) }
-            let id = stream(mut sh, s.sky, SKY, r.sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
-            if id != s.sky { s.sky = id; w.invalidate() }
-            moved = true
-        }
-    }
-    moved
 }
 
 /// Builds the page if it changed and puts it on the screen.
@@ -320,7 +244,7 @@ priv fn draw_parked(raw: u64, ev: Option<ui.engine.HostEvent>) -> u64 needs { ui
     k.r.held = true
     k.s.t = (now - k.r.start).to_f64() / 1_000_000_000.0
     if ev is .Some(e) {
-        let _ = k.sh.route_event_with(e, mut k.w, mut k.s, bloodlive.view.draw, bloodlive.on)
+        if e.kind != ui.engine.EV_QUIT { let _ = k.sh.route_event_with(e, mut k.w, mut k.s, bloodlive.view.draw, bloodlive.on) }
         fit(mut k.w, mut k.s)
     }
     let moved = advance(mut k.sh, mut k.w, mut k.s, mut k.p, mut k.r)
@@ -379,14 +303,77 @@ priv fn listen(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: blo
     for i in 0..n {
         // A click may land on what the event before it put there.
         if i > 0 { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) }
+        if ev[i].kind == ui.engine.EV_QUIT && ev[i].mods == 0 && s.recs.len() > 0 && !s.leaving {
+            // Closing the window would end the recording. Signing out or shutting down does not ask.
+            if s.float { s.unfloat() }
+            s.ask = .Some(Ask {
+                title: "Stop recording and quit?"
+                body: "${if s.recs.len() == 1 { "A recording is" } else { "${s.recs.len()} recordings are" }} running. BloodLive has to stay open to finish."
+                yes: "Quit"
+            })
+            s.pending.clear()
+            s.pending.push(.Quit)
+            w.invalidate()
+            continue
+        }
         if !sh.route_event_with(ev[i], mut w, mut s, bloodlive.view.draw, bloodlive.on) { return false }
     }
     true
 }
 
+/// The smallest the window goes, and the smallest the small one goes.
+const MIN_W: f32 = 980.0
+const MIN_H: f32 = 640.0
+const TINY_W: f32 = 240.0
+const TINY_H: f32 = 135.0
+
+/// When the slower chores last ran, on the animation clock.
+priv struct Upkeep {
+    second: f64 = 0.0
+    slow: f64 = 0.0
+    account: f64 = 0.0
+    /// When to write the shared settings; 0 for not at all.
+    share_at: f64 = 0.0
+    /// What they were when last written or read.
+    shared: u64
+}
+
+/// A number that changes with anything the shared settings hold.
+priv fn tally(s: State) -> u64 { bloodlive.text.hash("${std.json.encode(bloodlive.store.shared(s.cfg))}${std.json.encode(s.seen)}") }
+
+/// Makes the window small and puts it on top, or brings it back.
+priv fn float(mut sh: ui.Window, mut s: State, mut r: Reel, on: bool) needs { ui.WindowHost, bloodlive.native.Sys } {
+    if on {
+        r.before = ui.Size { w: s.w, h: s.h }
+        let _ = sh.set_min_size(TINY_W, TINY_H)
+        r.desk = bloodlive.native.shrink(s.cfg.small)
+        if r.desk.is_none() {
+            sh.set_logical_size(480, 270)
+            let _ = sh.set_window_level(.Floating)
+        }
+        return
+    }
+    let at = bloodlive.native.where_is()
+    if r.desk is .Some(d) { s.cfg.small = at; bloodlive.native.grow(d) } else {
+        let _ = sh.set_window_level(.Normal)
+        sh.set_logical_size(r.before.w.to_u32(), r.before.h.to_u32())
+    }
+    r.desk = .None
+    let _ = sh.set_min_size(MIN_W, MIN_H)
+    s.todo.push(.Save)
+}
+
+
 priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: std.sync.Channel<bloodlive.work.Job>, urls: std.sync.Channel<str>, done: std.sync.Channel<bloodlive.work.Done>) -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, Hooks } {
     let s = State { cfg: bloodlive.store.load(dirs), sky: ui.ImageId.none(), video: ui.ImageId.none() }
     if flag("--theme") is .Some(name) { s.cfg.theme = if name == "blood" { 1 } else { 0 } }
+    if s.cfg.record_dir.is_empty() { s.cfg.record_dir = dirs.tapes.clone() }
+    if !choose_source(mut s.cfg) { s.say("There is no source called ${flag("--source") ?? ""}.") }
+    s.seen = bloodlive.store.load_seen(dirs)
+    s.health = bloodlive.store.load_health(dirs)
+    s.wish = flag("--play") ?? ""
+    s.float_soon = has_flag("--float")
+    let screen_soon = has_flag("--fullscreen")
     let worn = s.cfg.theme
     fonts(mut sh, exe, worn)
     s.volume = s.cfg.volume()
@@ -396,9 +383,16 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
     s.now = std.time.wall_ns() / 1_000_000_000
     s.zone = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
     s.guide_from = s.now - s.now % 1800 - 1800
-    let p = bloodlive.player.open(exe, s.cfg.software)
+    let p = bloodlive.player.open(exe, .Main, s.cfg.software)
     s.has_player = p.ready()
-    p.set("volume", "${s.volume}")
+    p.dress(s.cfg)
+    if !s.has_player { s.wish = "" }
+    if !s.cfg.sync_dir.is_empty() { s.todo.push(.Job(.SyncIn { dir: s.cfg.sync_dir.clone(), since: s.cfg.synced })) }
+    if s.cfg.updates && s.now - s.cfg.looked > 86400 && !has_flag("--headless-render") {
+        s.cfg.looked = s.now
+        s.todo.push(.Job(.Look { url: "" }))
+        s.todo.push(.Save)
+    }
     if s.cfg.sources.len() > 0 { s.loading = true; s.todo.push(.Load { fresh: false }) }
 
     let (wide, tall) = pair("--size", 1280, 800)
@@ -407,7 +401,10 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
     let minute: i64 = 0
     let tick: u64 = 0
     let shot = has_flag("--headless-render")
-    let r = Reel { sky: Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8), start: std.perf.now_ns(), shot }
+    let r = Reel { sky: Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8), start: std.perf.now_ns(), shot, exe: exe.clone() }
+    let releases = flag("--releases") ?? ""
+    let upkeep = Upkeep { shared: tally(s) }
+    s.ask_account()
     let parked: u64 = 0
     let asked = flag("--page") ?? "home"
     let frames = (flag("--frames") ?? "240").parse_u64() ?? 240
@@ -435,15 +432,36 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             let acts = std.mem.take(mut s.todo)
             for act in move acts {
                 match move act {
-                    .Save => { if !shot && !bloodlive.store.save(dirs, s.cfg) { s.say("Settings could not be saved.") } }
+                    .Save => {
+                        if !shot && !bloodlive.store.save(dirs, s.cfg) { s.say("Settings could not be saved.") }
+                        upkeep.share_at = s.t + 8.0
+                    }
+                    .Seen => {
+                        if !shot { let _ = bloodlive.store.save_seen(dirs, s.seen) }
+                        upkeep.share_at = s.t + 8.0
+                    }
                     .Load { fresh } => {
                         if s.cfg.source(s.cfg.active) is .Some(i) {
                             let _ = jobs.send(.Library { source: s.cfg.sources[i].clone(), fresh })
                         } else { s.loading = false }
                     }
-                    .Browse => { let _ = jobs.send(.Pick) }
-                    .Play { ix } => if ix < s.lib.channels.len() { p.play(s.lib.channels[ix]) }
+                    .Job(job) => {
+                        // The address of the releases page can be another one for testing.
+                        let send: bloodlive.work.Job = match move job { .Look { url } => .Look { url: if url.is_empty() { releases.clone() } else { url } }, other => other }
+                        let _ = jobs.send(move send)
+                    }
+                    .Play => if wanted(s, dirs.cache) is .Some(item) {
+                        if p.tape.len() > 0 { p.record("") }
+                        r.drops = 0.0
+                        p.play(move item)
+                        if s.float_soon { s.float_soon = false; s.float = true; s.todo.push(.Float { on: true }) }
+                        else if screen_soon { screen_soon = false; s.fullscreen = true; ui.engine.Backend.fullscreen(mut sh) }
+                    }
                     .Stop => p.stop()
+                    .Seek { at } => p.seek(at)
+                    .Dress => { p.dress(s.cfg); for sc in mut r.screens { sc.p.dress(s.cfg) } }
+                    .Float { on } => float(mut sh, mut s, mut r, on)
+                    .Carry => bloodlive.native.carry()
                     .Pause { on } => p.pause(on)
                     .Set { name, value } => p.set(name, value)
                 }
@@ -463,6 +481,12 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                     if !url.is_empty() {
                         s.guide_loading = true
                         let _ = jobs.send(.Guide { source, url, keys: bloodlive.epg.keys(s.lib), now: s.now, days: s.cfg.guide_days, fresh: s.renew })
+                    }
+                    if !s.begun && !shot {
+                        s.begun = true
+                        if !s.wish.is_empty() {
+                            if best(s.lib, s.wish) is .Some(ix) { s.tune(ix) } else { s.say("No channel matches \"${s.wish}\".") }
+                        } else if s.cfg.resume && s.recents.len() > 0 { let ix = s.recents[0]; s.tune(ix) }
                     }
                 }
                 .Failed { source, why } => if source == s.cfg.active {
@@ -485,6 +509,48 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                     let image = if rgba.len() > 0 { sh.upload_image(rgba.view_of(), lw, lh) } else { ui.ImageId.none() }
                     s.logos.insert(url, Logo { image, w: lw.to_f32(), h: lh.to_f32(), ready: true, used: tick, dark })
                 }
+                .Account { source, status } => if source == s.cfg.active {
+                    s.counted = s.ours()
+                    s.account = move status
+                }
+                .Titles { source, series, shelf, why } => if source == s.cfg.active { s.take_titles(series, move shelf, why) }
+                .Detail { id: _, detail } => if detail.is_some() {
+                    s.detail = move detail
+                    if s.detail is .Some(d) { if s.season == 0 && d.seasons.len() > 0 { s.season = s.season_to_show() } }
+                } else if s.sheet != .None { s.detail = .Some(bloodlive.vod.Detail { id: s.sheet_id(), about: "The provider sent no details for this." }) }
+                .Folder { path, use_for } => if !path.is_empty() {
+                    if use_for == "sync" {
+                        s.cfg.sync_dir = path
+                        s.cfg.synced = 0
+                        if bloodlive.work.sync_in(s.cfg.sync_dir, 0).is_some() {
+                            s.ask = .Some(Ask { title: "Use the settings in that folder?", body: "Another computer already keeps its BloodLive settings there. Using them replaces the sources, favorites and settings on this one. Keeping this computer's sends them there instead.", yes: "Use them" })
+                            s.pending.clear()
+                            s.pending.push(.SyncJoin)
+                        }
+                        upkeep.shared = 0
+                    } else {
+                        s.cfg.record_dir = path
+                        let dir = s.cfg.record_dir.clone()
+                        s.todo.push(.Job(.Shelf { dir }))
+                    }
+                    s.todo.push(.Save)
+                }
+                .Restored { b, shared } => {
+                    if move b is .Some(got) {
+                        s.restore(move got, shared)
+                        if shared { upkeep.shared = tally(s) }
+                    } else if !shared { s.say("That file is not a BloodLive backup.") }
+                }
+                .Note { text } => s.say(text)
+                .Newest { release, why } => {
+                    let asked = s.updating == 1
+                    s.updating = 0
+                    if move release is .Some(found) {
+                        if bloodlive.update.newer(found.version, VERSION) { s.newest = .Some(move found) } else if asked { s.updating = 4 }
+                    } else if asked { s.say(if why.is_empty() { "No newer version was found." } else { why }) }
+                }
+                .Installed { why } => { s.updating = if why.is_empty() { 3 } else { 0 }; if !why.is_empty() { s.say(why) } }
+                .Shelf { tapes, free } => { s.tapes = move tapes; s.room = free }
                 .Picked { path } => if !path.is_empty() { s.form.kind = 1; s.form.url = path; s.form.error = "" }
             }
             w.invalidate()
@@ -493,8 +559,39 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         let now = std.time.wall_ns() / 1_000_000_000
         s.now = now
         if now / 30 != minute { minute = now / 30; w.invalidate() }
+        if s.t - upkeep.second > 1.0 {
+            upkeep.second = s.t
+            s.keep_time()
+            if s.recs.len() > 0 { w.invalidate() }
+            let awake = (s.recs.len() > 0 || (s.on_air() && s.phase == .Playing && !s.paused), s.on_air() && s.phase == .Playing && !s.paused)
+            if awake.0 != r.awake || awake.1 != r.awake_screen { r.awake = awake.0; r.awake_screen = awake.1; bloodlive.native.stay_awake(awake.0, awake.1) }
+        }
+        if !shot && s.t - upkeep.slow > 10.0 {
+            upkeep.slow = s.t
+            if s.clip.is_some() && s.phase == .Playing && !s.paused { s.note_seen() }
+            // Live TV kept for going back only ever grows; at the limit, or when the disk fills up, it starts over.
+            if p.kept > 0 && s.current.is_some() && s.behind() == 0.0 && !s.paused {
+                if p.kept > MOST_KEPT || bloodlive.native.free_space(dirs.cache) < 2_000_000_000 { p.reload(); s.lag = 9999.0 }
+            }
+            if s.recs.len() > 0 && bloodlive.native.free_space(s.cfg.record_dir) < 500_000_000 {
+                while s.recs.len() > 0 { s.stop_rec(0) }
+                s.say("The disk is almost full, so recording stopped.")
+            }
+        }
+        if !shot && s.t - upkeep.account > 120.0 { upkeep.account = s.t; s.ask_account() }
+        if !shot && s.t > upkeep.share_at && upkeep.share_at > 0.0 {
+            upkeep.share_at = 0.0
+            if !s.cfg.sync_dir.is_empty() && s.ask.is_none() && tally(s) != upkeep.shared {
+                upkeep.shared = tally(s)
+                s.cfg.synced = now
+                let _ = bloodlive.store.save(dirs, s.cfg)
+                let b = s.backup()
+                let _ = jobs.send(.SyncOut { dir: s.cfg.sync_dir.clone(), b })
+            }
+        }
 
         let moved = advance(mut sh, mut w, mut s, mut p, mut r)
+        if !shot { record(mut s, mut p, mut r) }
         if s.cfg.theme != worn {
             worn = s.cfg.theme
             fonts(mut sh, exe, worn)
@@ -531,7 +628,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         } else {
             listen(mut sh, mut w, mut s, mut p, mut r, mut parked, if !busy { 12 } else if resting { 0 } else { 2 }, mut ev)
         }
-        if !open { break }
+        if !open || s.leaving { break }
         fit(mut w, mut s)
         for i in 0..16u64 {
             let e = ev[i]
@@ -540,6 +637,10 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 s.py = e.b.to_f32() / 16.0
                 s.stirred = s.t
                 w.invalidate()
+                // The picture under the pointer is the one that is heard, away from the controls.
+                if s.full && s.tiles.len() > 0 && !s.panel && s.menu == .None && s.py > 80.0 && s.py < s.h - 130.0 {
+                    for k in 0..=s.tiles.len() { let b = tile_rect(s.tiles.len() + 1, k, s.w, s.h); if s.px >= b.x && s.px < b.x + b.w && s.py >= b.y && s.py < b.y + b.h && s.ear != k { s.listen_to(k) } }
+                }
                 if e.kind == ui.engine.EV_DOWN && !s.cfg.calm { s.sparks.push(bloodlive.fx.Spark { x: s.px, y: s.py, born: s.t }) }
             }
             if e.kind == ui.engine.EV_KEY { s.stirred = s.t }
@@ -562,6 +663,10 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         } else if s.page == .Live {
             let r = (w.scroll_of(page.child("live").child("main").child(bloodlive.view.grid_key(s.shelf))) / (bloodlive.view.CARD_H + bloodlive.view.GAP)).to_u64()
             if r != s.row { s.row = r; w.invalidate() }
+        } else if s.page == .Demand {
+            let (_, _, tall_row) = bloodlive.view.poster_columns(bloodlive.view.grid_width(s.w))
+            let r = (w.scroll_of(page.child("demand").child("main").child(bloodlive.view.posters_key(s))) / tall_row).to_u64()
+            if r != s.demand_row { s.demand_row = r; w.invalidate() }
         } else if s.page == .Guide {
             let r = (w.scroll_of(page.child("guide").child("body").child("lanes")) / bloodlive.view.LANE_H).to_u64()
             if r != s.guide_row { s.guide_row = r; w.invalidate() }
@@ -572,9 +677,20 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if shot && !hide { w.invalidate() }
         if hide { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) } else { show(mut sh, mut w, s, moved) }
     }
-    if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else { let _ = bloodlive.store.save(dirs, s.cfg) }
-    p.close()
+    if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else {
+        s.note_seen()
+        if s.float { s.cfg.small = bloodlive.native.where_is() }
+        if !s.cfg.sync_dir.is_empty() && s.ask.is_none() && tally(s) != upkeep.shared {
+            s.cfg.synced = s.now
+            let _ = bloodlive.work.sync_out(s.cfg.sync_dir, s.backup())
+        }
+        let _ = bloodlive.store.save(dirs, s.cfg)
+        let _ = bloodlive.store.save_seen(dirs, s.seen)
+        let _ = bloodlive.store.save_health(dirs, s.health)
+    }
+    strike(mut p, mut r)
     sh.close()
+    if s.restart { bloodlive.native.start_again() }
     // A worker may still be waiting for a slow server or an open file dialog; nothing it could
     // finish is wanted any more.
     std.sys.Process.exit(0)

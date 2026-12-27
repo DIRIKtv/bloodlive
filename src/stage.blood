@@ -1,0 +1,381 @@
+/// The players and the pictures they make: the main one, the tiles beside it, the light around it,
+/// and the ones that only record. What should play is written in the state; this keeps up with it.
+namespace bloodlive
+
+const SKY: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
+const VIDEO: ui.ExternalSlot = ui.ExternalSlot { raw: 2 }
+const GLOW: ui.ExternalSlot = ui.ExternalSlot { raw: 3 }
+const TILE_SLOT: u64 = 4
+
+/// A tile's player.
+struct Screen { url: str, p: bloodlive.player.Player }
+
+/// A recording's player. An inline one has none: the main player writes the file.
+struct Deck {
+    key: str
+    p: bloodlive.player.Player
+    inline: bool
+    /// Bytes in the part being written, in the finished ones, and when it last grew.
+    bytes: u64 = 0
+    done: u64 = 0
+    grew: f64
+}
+
+/// What the picture on screen needs between one frame and the next.
+/// Which picture is heard, and how loud.
+@derive(Copy, Eq)
+struct Sound { ear: u64 = 99, volume: u64 = 0, muted: bool = false, pictures: u64 = 0 }
+
+struct Reel {
+    sky: Vec<u8>
+    sky_at: f64 = -1.0
+    sky_kind: u64 = 99
+    slow_at: f64 = -1.0
+    look_at: f64 = -1.0
+    second: f64 = -1.0
+    start: u64
+    /// When the last frame was drawn, and whether the system's own loop is holding ours up.
+    drawn: u64 = 0
+    held: bool = false
+    shot: bool
+    exe: str
+    screens: Vec<Screen> = []
+    decks: Vec<Deck> = []
+    decks_at: f64 = 0.0
+    /// Sound as last set: which picture, how loud, muted, how many pictures.
+    sound: Sound = Sound {}
+    /// The light around the picture, as last shown and as numbers that move smoothly.
+    halo: Vec<u8> = []
+    halo_now: Vec<f32> = []
+    halo_at: f64 = -1.0
+    drops: f64 = 0.0
+    desk: Option<bloodlive.native.Desk> = .None
+    /// The window's size before it became small, where the system has no small window of its own.
+    before: ui.Size = ui.Size { w: 1280.0, h: 800.0 }
+    awake: bool = false
+    awake_screen: bool = false
+}
+
+/// Shows new RGBA pixels as the moving picture `id`, and returns the id to draw it by. Where the
+/// window has no slots for moving pictures (Linux) an ordinary image is replaced instead.
+pub fn stream(mut sh: ui.Window, id: ui.ImageId, slot: ui.ExternalSlot, px: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+    if sh.has_cap(ui.CAP_EXTERNAL_TEX) {
+        let _ = sh.upload_external(slot, px, w, h, .Rgba8)
+        return ui.ImageId.external(slot)
+    }
+    let next = sh.replace_image(id, px, w, h)
+    // A failed upload leaves the last picture up.
+    if next.is_none() { id } else { next }
+}
+
+/// "1080p, 50 fps" from what the decoder reports.
+fn quality(p: bloodlive.player.Player) -> str {
+    if p.video_h == 0 { return "" }
+    let f = (p.fps + 0.5).to_u64()
+    if f > 0 && f < 300 { "${p.video_h}p, $f fps" } else { "${p.video_h}p" }
+}
+
+/// Sizes in pixels for a picture shown at `w` by `h` points. Above 1440p the copy costs more than
+/// the detail is worth.
+fn pixels_for(w: f32, h: f32, scale: f32) -> (u64, u64) {
+    let vw = w * scale
+    let vh = h * scale
+    if vw < 16.0 || vh < 2.0 { return (0, 0) }
+    let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
+    let pw = (vw * k).to_u64() / 16 * 16
+    (pw, (vh * k * pw.to_f32() / (vw * k)).to_u64())
+}
+
+/// Takes in what the main player reports.
+fn follow(mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel) needs { bloodlive.native.Sys } {
+    if p.poll() { w.invalidate() }
+    if s.t - r.slow_at > 0.4 {
+        r.slow_at = s.t
+        p.measure()
+        let q = quality(p)
+        let was = s.stalled
+        if q != s.quality || p.stalled != s.stalled || p.tracks.len() != s.tracks.len() || p.video_w != s.video_w || p.video_h != s.video_h {
+            s.quality = q
+            s.stalled = p.stalled
+            s.video_w = p.video_w
+            s.video_h = p.video_h
+            s.tracks.clear()
+            for t in p.tracks { s.tracks.push(t.clone()) }
+            w.invalidate()
+        }
+        if s.stalled && !was && s.current is .Some(ix) { let c = s.lib.channels[ix]; s.health.stalled(c.url, c.name, s.now) }
+        s.decoder = p.decoder.clone()
+        s.codecs = if p.codec.is_empty() { "" } else if p.sound.is_empty() { p.codec.clone() } else { "${p.codec}, ${p.sound}" }
+        if p.phase == .Playing { s.heed(p.reach) }
+        if s.full && s.controls() { w.invalidate() }
+    } else if s.slow_until > 0.0 && s.t - r.look_at > 0.1 {
+        // Slow motion ends where it began, so it is watched more closely.
+        r.look_at = s.t
+        p.look()
+        if p.phase == .Playing { s.heed(p.reach) }
+    }
+    if s.on_air() && p.phase != s.phase {
+        let was = s.phase
+        s.phase = p.phase
+        s.why = p.why.clone()
+        if s.current is .Some(ix) {
+            let c = s.lib.channels[ix]
+            if s.phase == .Playing && was == .Opening { s.health.started(c.url, c.name, s.now, (std.num.max(s.t - s.tuned, 0.0) * 1000.0).to_u64()) }
+            if s.phase == .Failed { s.health.failed(c.url, c.name, s.now) }
+        }
+        if s.phase == .Ended { s.over() }
+        w.invalidate()
+    }
+    if s.t - r.second > 1.0 {
+        r.second = s.t
+        if s.phase == .Playing {
+            s.samples.push(bloodlive.health.Sample { rate: p.rate.to_f32(), buffer: p.buffered.to_f32(), drops: std.num.max(p.drops - r.drops, 0.0).to_f32() })
+            if s.samples.len() > 90 { let _ = s.samples.remove(0) ?? return }
+            r.drops = p.drops
+            if s.stats || s.page == .Health { w.invalidate() }
+        }
+    }
+}
+
+const HALO_W: u64 = 48
+const HALO_H: u64 = 28
+
+/// The picture's own colours, spread out and dimmed, for the parts of the window it leaves black.
+fn halo(px: [u8], w: u64, h: u64, mut now: Vec<f32>, mut out: Vec<u8>) {
+    let fresh = now.len() == 0
+    if fresh {
+        now = Vec.filled<f32>(HALO_W * HALO_H * 3, 0.0)
+        out = Vec.filled<u8>(HALO_W * HALO_H * 4, 255u8)
+    }
+    let far = if fresh { 1.0 } else { 0.18 }
+    let raw: Vec<f32> = Vec.filled<f32>(HALO_W * HALO_H * 3, 0.0)
+    for y in 0..HALO_H { for x in 0..HALO_W {
+        // Nine points stand in for the patch each cell covers.
+        for k in 0..9u64 {
+            let sx = ((x * 3 + k % 3) * w + w / 2) / (HALO_W * 3)
+            let sy = ((y * 3 + k / 3) * h + h / 2) / (HALO_H * 3)
+            let at = (std.num.min(sy, h - 1) * w + std.num.min(sx, w - 1)) * 4
+            for c in 0..3u64 { raw[(y * HALO_W + x) * 3 + c] += px[at + c].to_f32() / 9.0 }
+        }
+    } }
+    for pass in 0..2u64 { smear(mut raw, pass == 0) }
+    for i in 0..(HALO_W * HALO_H) { for c in 0..3u64 {
+        let v = now[i * 3 + c] + (raw[i * 3 + c] * 0.62 - now[i * 3 + c]) * far
+        now[i * 3 + c] = v
+        out[i * 4 + c] = v.to_u8()
+    } }
+}
+
+/// A wide blur along rows, then along columns.
+fn smear(mut px: Vec<f32>, across: bool) {
+    let was = px.clone()
+    let reach: i64 = 5
+    for y in 0..HALO_H { for x in 0..HALO_W { for c in 0..3u64 {
+        let sum: f32 = 0.0
+        for d in (0 - reach)..=reach {
+            let xx = if across { std.num.clamp(x.to_i64() + d, 0, HALO_W.to_i64() - 1).to_u64() } else { x }
+            let yy = if across { y } else { std.num.clamp(y.to_i64() + d, 0, HALO_H.to_i64() - 1).to_u64() }
+            sum += was[(yy * HALO_W + xx) * 3 + c]
+        }
+        px[(y * HALO_W + x) * 3 + c] = sum / 11.0
+    } } }
+}
+
+/// Opens, closes and draws the pictures beside the main one.
+fn tile(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel, scale: f32) -> bool needs { ui.WindowHost, bloodlive.native.Sys } {
+    let moved = false
+    let i: u64 = 0
+    while i < r.screens.len() {
+        let wanted = false
+        for t in s.tiles { if t.url == r.screens[i].url { wanted = true } }
+        if wanted { i += 1; continue }
+        r.screens[i].p.close()
+        let _ = r.screens.remove(i) ?? break
+        r.sound.ear = 99
+    }
+    let view = w.vp()
+    let n = s.tiles.len() + 1
+    for k in 0..s.tiles.len() {
+        let at: Option<u64> = .None
+        for j in 0..r.screens.len() { if r.screens[j].url == s.tiles[k].url { at = .Some(j) } }
+        let .Some(j) = at else {
+            let made = bloodlive.player.open(r.exe, .Tile, s.cfg.software)
+            made.dress(s.cfg)
+            made.play(live_item(s, s.tiles[k].ix, ""))
+            r.screens.push(Screen { url: s.tiles[k].url.clone(), p: move made })
+            r.sound.ear = 99
+            w.invalidate()
+            continue
+        }
+        if r.screens[j].p.poll() { w.invalidate() }
+        s.tiles[k].phase = r.screens[j].p.phase
+        if !s.full { continue }
+        let box = tile_rect(n, k + 1, view.w, view.h)
+        let (pw, ph) = pixels_for(box.w, box.h, scale)
+        if r.screens[j].p.phase == .Playing && r.screens[j].p.draw(pw, ph) {
+            // Where pictures have no slots, each tile needs an image of its own from the start.
+            let id = stream(mut sh, s.tiles[k].image, ui.ExternalSlot { raw: (TILE_SLOT + k).to_u32() }, r.screens[j].p.pixels(), r.screens[j].p.w, r.screens[j].p.h_px)
+            if id != s.tiles[k].image { s.tiles[k].image = id; w.invalidate() }
+            moved = true
+        }
+    }
+    let want = Sound { ear: s.ear, volume: s.volume, muted: s.muted, pictures: r.screens.len() }
+    if want != r.sound {
+        r.sound = want
+        p.set("volume", "${s.volume}")
+        p.set("mute", if s.muted || s.ear != 0 { "yes" } else { "no" })
+        for sc in r.screens {
+            let heard = s.ear > 0 && s.ear <= s.tiles.len() && s.tiles[s.ear - 1].url == sc.url
+            sc.p.set("volume", "${s.volume}")
+            sc.p.set("mute", if s.muted || !heard { "yes" } else { "no" })
+        }
+    }
+    moved
+}
+
+/// Fetches the newest video frames and moves the backdrop on. True when anything changed.
+fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel) -> bool needs { ui.WindowHost, bloodlive.native.Sys } {
+    let moved = false
+    let view = w.vp()
+    let dev = sh.pixel_size()
+    let scale = if view.w > 0.0 && !dev.is_empty() { dev.w.to_f32() / view.w } else { 1.0 }
+    if p.ready() {
+        follow(mut w, mut s, mut p, mut r)
+        if s.on_air() && (s.phase == .Playing || s.phase == .Ended) {
+            let box = if !s.full { ui.Rect { x: 0.0, y: 0.0, w: bloodlive.view.MINI_W, h: bloodlive.view.MINI_H } }
+                else if s.tiles.len() > 0 { tile_rect(s.tiles.len() + 1, 0, view.w, view.h) } else { s.picture(view.w, view.h) }
+            let (pw, ph) = pixels_for(box.w, box.h, scale)
+            if p.draw(pw, ph) {
+                let id = stream(mut sh, s.video, VIDEO, p.pixels(), p.w, p.h_px)
+                if id != s.video { s.video = id; w.invalidate() }
+                moved = true
+                if s.glows() && box.w * box.h < view.w * view.h * 0.985 && s.t - r.halo_at > 0.06 {
+                    r.halo_at = s.t
+                    halo(p.pixels(), p.w, p.h_px, mut r.halo_now, mut r.halo)
+                    let glow = stream(mut sh, s.glow, GLOW, r.halo.view_of(), HALO_W, HALO_H)
+                    if glow != s.glow { s.glow = glow; w.invalidate() }
+                }
+            }
+        }
+        moved = tile(mut sh, mut w, mut s, mut p, mut r, scale) || moved
+    }
+
+    // The backdrop moves thirty times a second while it can be seen.
+    if !s.full && s.cfg.backdrop > 0 {
+        let still = s.cfg.calm || r.shot
+        if r.sky_kind != s.cfg.backdrop || (!still && s.t - r.sky_at > 0.032) {
+            r.sky_at = s.t
+            r.sky_kind = s.cfg.backdrop
+            let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
+            let look = s.skin()
+            let light: u32 = if look.sharp { look.brand } else { 0xE2E5EE }
+            if s.cfg.backdrop == 2 { bloodlive.fx.aurora(mut r.sky, look.bg, light, at) } else { bloodlive.fx.silk(mut r.sky, look.bg, light, at) }
+            let id = stream(mut sh, s.sky, SKY, r.sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H)
+            if id != s.sky { s.sky = id; w.invalidate() }
+            moved = true
+        }
+    }
+    moved
+}
+
+/// A live channel as something to play. `keep` is the folder for what can be gone back over.
+fn live_item(s: State, ix: u64, keep: str) -> bloodlive.player.Item {
+    let c = s.lib.channels[ix]
+    bloodlive.player.Item {
+        url: c.url.clone(), agent: c.agent.clone(), referer: c.referer.clone(), rewind: if keep.is_empty() { 0 } else { s.cfg.rewind }, keep: if keep == "memory" { "" } else { keep.clone() }
+        delay: s.cfg.delay(c.url)
+    }
+}
+
+/// Live TV kept on disk never takes more than this.
+const MOST_KEPT: u64 = 12_000_000_000
+
+/// What the state wants on the main player.
+fn wanted(s: State, cache: str) -> Option<bloodlive.player.Item> needs { std.sys.Fs, std.sys.Process, bloodlive.native.Sys } {
+    if s.current is .Some(ix) {
+        let dir = std.path.join(cache, "rewind")
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        // A nearly full disk is left alone; a few minutes in memory still work.
+        let keep: str = if s.cfg.rewind == 0 { "" } else if bloodlive.native.free_space(dir) < 6_000_000_000 { "memory" } else { dir }
+        return .Some(live_item(s, ix, keep))
+    }
+    let .Some(c) = s.clip else { return .None }
+    .Some(bloodlive.player.Item { url: c.url.clone(), agent: c.agent.clone(), referer: c.referer.clone(), live: false, start: s.clip_start(), delay: s.cfg.delay(s.air_url()) })
+}
+
+/// Keeps the recording players in step with the recordings in the state, about twice a second.
+fn record(mut s: State, mut p: bloodlive.player.Player, mut r: Reel) needs { std.sys.Fs, bloodlive.native.Sys } {
+    if s.t - r.decks_at < 0.5 { return }
+    r.decks_at = s.t
+    let i: u64 = 0
+    while i < r.decks.len() {
+        let wanted = false
+        for x in s.recs { if x.key == r.decks[i].key && x.inline == r.decks[i].inline { wanted = true } }
+        if wanted { i += 1; continue }
+        let path = if r.decks[i].inline { p.tape_path() } else { r.decks[i].p.tape_path() }
+        if r.decks[i].inline { p.record("") } else { r.decks[i].p.close() }
+        drop_empty(path)
+        let _ = r.decks.remove(i) ?? break
+        // The list on the Recordings page has a new entry.
+        let dir = s.cfg.record_dir.clone()
+        s.todo.push(.Job(.Shelf { dir }))
+    }
+    for k in 0..s.recs.len() {
+        let at: Option<u64> = .None
+        for j in 0..r.decks.len() { if r.decks[j].key == s.recs[k].key { at = .Some(j) } }
+        let .Some(j) = at else {
+            let _ = try std.sys.Fs.make_dir_all(s.cfg.record_dir)
+            s.recs[k].base = unused(s.recs[k].base)
+            let x = s.recs[k]
+            let made = if x.inline { bloodlive.player.silent() } else { bloodlive.player.open(r.exe, .Recorder, true) }
+            if x.inline { p.record(x.base) } else {
+                made.record(x.base)
+                made.play(bloodlive.player.Item { url: x.url.clone(), agent: x.agent.clone(), referer: x.referer.clone() })
+            }
+            r.decks.push(Deck { key: x.key.clone(), p: move made, inline: x.inline, grew: s.t })
+            continue
+        }
+        let path = if r.decks[j].inline { p.tape_path() } else { r.decks[j].p.tape_path() }
+        let size = if (try std.sys.Fs.stat(path)) is .Ok(st) { st.len } else { 0 }
+        if size != r.decks[j].bytes { r.decks[j].bytes = size; r.decks[j].grew = s.t }
+        s.recs[k].bytes = r.decks[j].done + size
+        if r.decks[j].inline { continue }
+        let _ = r.decks[j].p.poll()
+        // A stream that failed or went quiet is asked for again, in a new file.
+        let quiet = s.t - r.decks[j].grew
+        let dead = r.decks[j].p.phase == .Failed || r.decks[j].p.phase == .Ended
+        if (dead && quiet > 5.0) || quiet > 40.0 {
+            drop_empty(path)
+            r.decks[j].done += size
+            r.decks[j].bytes = 0
+            r.decks[j].grew = s.t
+            r.decks[j].p.reload()
+        }
+    }
+}
+
+fn drop_empty(path: str) needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(st) { if st.len == 0 { let _ = try std.sys.Fs.remove(path) } }
+}
+
+/// `base`, or with a number behind it when that recording exists.
+fn unused(base: str) -> str needs { std.sys.Fs } {
+    let name = base.clone()
+    for n in 2..100u64 {
+        if !(std.sys.Fs.exists("$name.ts") ?? false) { return name }
+        name = "$base $n"
+    }
+    name
+}
+
+/// Lets go of every extra player.
+fn strike(mut p: bloodlive.player.Player, mut r: Reel) needs { std.sys.Fs, bloodlive.native.Sys } {
+    for sc in mut r.screens { sc.p.close() }
+    for d in mut r.decks {
+        if d.inline { continue }
+        let path = d.p.tape_path()
+        d.p.close()
+        drop_empty(path)
+    }
+    p.close()
+}

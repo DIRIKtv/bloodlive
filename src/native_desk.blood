@@ -1,0 +1,280 @@
+/// The app's place on the desktop: the small window that floats over other programs, folders,
+/// starting with the computer, and keeping it awake.
+namespace bloodlive.native
+
+const SMALL_STYLE: u64 = 0x1604_0000
+
+/// Whether `window` has the small window's style: a resizable frame and no title bar.
+fn is_small(window: u64) -> bool needs { Sys } {
+    let get = find(open("user32.dll"), "GetWindowLongPtrW")
+    get != 0 && (Sys.u_f2(get, window, -16) & 0x00C4_0000) == 0x0004_0000
+}
+
+/// Which edge of the small window the pointer in `lp` is on, as WM_NCHITTEST wants it.
+fn edge(window: u64, lp: u64) -> u64 needs { Sys } {
+    let rect = find(open("user32.dll"), "GetWindowRect")
+    let r: Vec<u8> = Vec.filled<u8>(16, 0u8)
+    let _ = Sys.i2(rect, window, addr(mut r))
+    let x = low(lp)
+    let y = low(lp >> 16)
+    let rim: i32 = 8
+    let left = x < get32(r, 0) + rim
+    let right = x >= get32(r, 8) - rim
+    if y < get32(r, 4) + rim { return if left { 13 } else if right { 14 } else { 12 } }
+    if y >= get32(r, 12) - rim { return if left { 16 } else if right { 17 } else { 15 } }
+    if left { 10 } else if right { 11 } else { 1 }
+}
+
+/// The signed 16-bit number in the low half of a message's word.
+fn low(x: u64) -> i32 { let v = (x & 0xFFFF).to_i32(); if v > 32767 { v - 65536 } else { v } }
+
+/// What the window was before it became small.
+pub struct Desk { priv place: Vec<u8> = [], priv style: u64 = 0 }
+
+fn signed(x: i64) -> u64 { x.to_u64() }
+
+/// Turns the window into a small borderless one above all others, at `at` (left, top, width and
+/// height in pixels) or in the bottom right corner. False where only Windows can do it.
+pub fn shrink(at: Vec<i64>) -> Option<Desk> needs { Sys } {
+    let w = main_window()
+    if w == 0 { return .None }
+    let user = open("user32.dll")
+    let place: Vec<u8> = Vec.filled<u8>(44, 0u8)
+    put32(mut place, 0, 44)
+    let _ = Sys.i2(find(user, "GetWindowPlacement"), w, addr(mut place))
+    // A maximized window would keep its size.
+    if get32(place, 8) == 3 { let _ = Sys.i2(find(user, "ShowWindow"), w, 9) }
+    let style = Sys.u_f2(find(user, "GetWindowLongPtrW"), w, -16)
+    let _ = Sys.set_long(find(user, "SetWindowLongPtrW"), w, -16, SMALL_STYLE)
+
+    let info: Vec<u8> = Vec.filled<u8>(40, 0u8)
+    put32(mut info, 0, 40)
+    let screen = Sys.u4(find(user, "MonitorFromWindow"), w, 2, 0, 0)
+    let _ = Sys.i2(find(user, "GetMonitorInfoW"), screen, addr(mut info))
+    let dpi = std.num.max(Sys.u1(find(user, "GetDpiForWindow"), w) & 0xFFFF, 96).to_i64()
+    let wide = 480 * dpi / 96
+    let tall = 270 * dpi / 96
+    let gap = 24 * dpi / 96
+    let x = get32(info, 28).to_i64() - wide - gap
+    let y = get32(info, 32).to_i64() - tall - gap
+    if at.len() == 4 {
+        // Where it was last time, unless that screen is gone.
+        let r: Vec<u8> = Vec.filled<u8>(16, 0u8)
+        put32(mut r, 0, signed(at[0]).to_u32())
+        put32(mut r, 4, signed(at[1]).to_u32())
+        put32(mut r, 8, signed(at[0] + at[2]).to_u32())
+        put32(mut r, 12, signed(at[1] + at[3]).to_u32())
+        if Sys.u4(find(user, "MonitorFromRect"), addr(mut r), 0, 0, 0) != 0 && at[2] > 100 && at[3] > 60 { x = at[0]; y = at[1]; wide = at[2]; tall = at[3] }
+    }
+    // Above everything, and tell Windows the frame changed.
+    let _ = Sys.u7(find(user, "SetWindowPos"), w, 0xFFFF_FFFF_FFFF_FFFF, signed(x), signed(y), signed(wide), signed(tall), 0x0020)
+    .Some(Desk { place, style })
+}
+
+/// The window's left, top, width and height in pixels.
+pub fn where_is() -> Vec<i64> needs { Sys } {
+    let w = main_window()
+    if w == 0 { return [] }
+    let r: Vec<u8> = Vec.filled<u8>(16, 0u8)
+    let _ = Sys.i2(find(open("user32.dll"), "GetWindowRect"), w, addr(mut r))
+    [get32(r, 0).to_i64(), get32(r, 4).to_i64(), (get32(r, 8) - get32(r, 0)).to_i64(), (get32(r, 12) - get32(r, 4)).to_i64()]
+}
+
+/// Puts the window back as `shrink` found it.
+pub fn grow(d: Desk) needs { Sys } {
+    let w = main_window()
+    if w == 0 || d.style == 0 { return }
+    let user = open("user32.dll")
+    let _ = Sys.set_long(find(user, "SetWindowLongPtrW"), w, -16, d.style)
+    let _ = Sys.u7(find(user, "SetWindowPos"), w, 0xFFFF_FFFF_FFFF_FFFE, 0, 0, 0, 0, 0x0023)
+    let place = d.place.clone()
+    let _ = Sys.i2(find(user, "SetWindowPlacement"), w, addr(mut place))
+}
+
+/// Lets the pointer that is pressed now carry the window, as a title bar would.
+pub fn carry() needs { Sys } {
+    let w = main_window()
+    if w == 0 { return }
+    let user = open("user32.dll")
+    let _ = Sys.p0(find(user, "ReleaseCapture"))
+    let _ = Sys.message(find(user, "PostMessageW"), w, 0xA1, 2, 0)
+}
+
+/// Keeps the computer awake, and with `screen` the display too. Off lets it sleep again.
+pub fn stay_awake(on: bool, screen: bool) needs { Sys } {
+    if !(std.os.target() is .Windows) { return }
+    let f = find(open("kernel32.dll"), "SetThreadExecutionState")
+    if f != 0 { let _ = Sys.u1(f, 0x8000_0000 | (if on { 1 } else { 0 }) | (if on && screen { 2 } else { 0 })) }
+}
+
+/// Bytes free where `dir` is; a very large number when the system will not say.
+pub fn free_space(dir: str) -> u64 needs { Sys, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let f = find(open("kernel32.dll"), "GetDiskFreeSpaceExW")
+        let path = wide(dir)
+        let out: Vec<u8> = Vec.filled<u8>(8, 0u8)
+        if f != 0 && Sys.u4(f, addr(mut path), addr(mut out), 0, 0) & 0xFFFF_FFFF != 0 { return get(out, 0) }
+        return 0xFFFF_FFFF_FFFF
+    }
+    // The fourth column of the second line, in kilobytes.
+    let text = ask("df", ["-Pk", dir.clone()]) ?? ""
+    let last: str = ""
+    for line in text.split("\n") { last = line.clone() }
+    let n: u64 = 0
+    for word in last.split(" ") {
+        if word.is_empty() { continue }
+        n += 1
+        if n == 4 { return (word.parse_u64() ?? 0xFF_FFFF_FFFF) * 1024 }
+    }
+    0xFFFF_FFFF_FFFF
+}
+
+/// Asks for a folder. "" when cancelled. Blocks, so it runs on a worker.
+pub fn pick_folder(title: str) -> str needs { Sys, std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let ole = open("ole32.dll")
+            let start = find(ole, "CoInitializeEx")
+            let make = find(ole, "CoCreateInstance")
+            let free = find(ole, "CoTaskMemFree")
+            if start == 0 || make == 0 || free == 0 { return "" }
+            let _ = Sys.i2(start, 0, 2)
+            // FileOpenDialog and IFileOpenDialog.
+            let class: Vec<u8> = [0x9C, 0x5A, 0x1C, 0xDC, 0x8A, 0xE8, 0xDE, 0x4D, 0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7]
+            let face: Vec<u8> = [0x88, 0x72, 0x7C, 0xD5, 0xAD, 0xD4, 0x68, 0x47, 0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60]
+            let out: Vec<u8> = Vec.filled<u8>(8, 0u8)
+            if Sys.u7(make, addr(mut class), 0, 1, addr(mut face), addr(mut out), 0, 0) & 0x8000_0000 != 0 { return "" }
+            let dialog = get(out, 0)
+            let name = wide(title)
+            // Folders only, and only ones with a path.
+            let _ = Sys.i2(method(dialog, 9), dialog, 0x60)
+            let _ = Sys.i2(method(dialog, 17), dialog, addr(mut name))
+            let front = Sys.p0(find(open("user32.dll"), "GetForegroundWindow"))
+            let picked: str = ""
+            if Sys.i2(method(dialog, 3), dialog, front) >= 0 && Sys.i2(method(dialog, 20), dialog, addr(mut out)) >= 0 {
+                let item = get(out, 0)
+                if Sys.i3(method(item, 5), item, 0x8005_8000, addr(mut out)) >= 0 {
+                    let at = get(out, 0)
+                    picked = from_utf16(peek(at, 2048))
+                    Sys.v1(free, at)
+                }
+                let _ = Sys.i1(method(item, 2), item)
+            }
+            let _ = Sys.i1(method(dialog, 2), dialog)
+            hold(name)
+            picked
+        }
+        .Linux => {
+            if ask("zenity", ["--file-selection", "--directory", "--title=$title"]) is .Some(path) { return path }
+            ask("kdialog", ["--getexistingdirectory", "."]) ?? ""
+        }
+        _ => ask("osascript", ["-e", "POSIX path of (choose folder with prompt \"$title\")"]) ?? ""
+    }
+}
+
+/// The `n`th method of a COM object.
+fn method(object: u64, n: u64) -> u64 needs { Sys } { get(peek(get(peek(object, 8), 0) + n * 8, 8), 0) }
+
+/// Opens a folder or a web page the way the desktop does.
+pub fn reveal(what: str) needs { Sys, std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let f = find(open("shell32.dll"), "ShellExecuteW")
+            let verb = to_utf16("open")
+            let path = wide(what)
+            if f != 0 { let _ = Sys.u7(f, 0, addr(mut verb), addr(mut path), 0, 0, 1, 0) }
+            hold(verb)
+            hold(path)
+        }
+        .Linux => { let _ = ask("xdg-open", [what.clone()]) }
+        _ => { let _ = ask("open", [what.clone()]) }
+    }
+}
+
+const RUN_KEY: str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+
+/// Folders named by the environment, which only the main thread may read.
+pub struct Places { pub home: str = "", pub config: str = "", pub windows: str = "C:\\Windows" }
+
+pub fn places() -> Places needs { std.sys.Env } {
+    let home = std.sys.home_dir() ?? ""
+    Places { config: std.os.env("XDG_CONFIG_HOME") ?? "$home/.config", windows: std.os.env("SystemRoot") ?? "C:\\Windows", home }
+}
+
+/// Starts `exe` when this user signs in, or stops doing so. False when the system refused.
+pub fn start_with_computer(on: bool, exe: str, at: Places) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let home = at.home.clone()
+    match std.os.target() {
+        .Windows => {
+            if on { went("reg", ["add", RUN_KEY.clone(), "/v", "BloodLive", "/t", "REG_SZ", "/d", "\"$exe\"", "/f"]) }
+            else {
+                // Nothing to take away is fine too.
+                let _ = went("reg", ["delete", RUN_KEY.clone(), "/v", "BloodLive", "/f"])
+                true
+            }
+        }
+        .Linux => {
+            let dir = std.path.join(at.config, "autostart")
+            let file = std.path.join(dir, "bloodlive.desktop")
+            if !on { let _ = try std.sys.Fs.remove(file); return true }
+            let _ = try std.sys.Fs.make_dir_all(dir)
+            (try std.sys.Fs.write_atomic(file, std.bytes.of_str("[Desktop Entry]\nType=Application\nName=BloodLive\nExec=\"$exe\"\n"))).is_ok()
+        }
+        _ => {
+            let dir = "$home/Library/LaunchAgents"
+            let file = "$dir/com.bloodlive.start.plist"
+            if !on { let _ = try std.sys.Fs.remove(file); return true }
+            let _ = try std.sys.Fs.make_dir_all(dir)
+            let safe = exe.replace("&", "&amp;").replace("<", "&lt;")
+            (try std.sys.Fs.write_atomic(file, std.bytes.of_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.bloodlive.start</string><key>ProgramArguments</key><array><string>$safe</string></array><key>RunAtLoad</key><true/></dict></plist>\n"))).is_ok()
+        }
+    }
+}
+
+/// Runs a program and says whether it ended well.
+pub fn went(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    let .Ok(out) = try std.sys.run_bytes(cmd, 1048576) else { return false }
+    out.status is .Code { code: 0 }
+}
+
+/// Prints to the terminal the app was started from. A Windows program without a console has to ask
+/// for that terminal first; when its output is sent to a file or another program, that is used.
+pub fn print(text: str) needs { Sys, std.sys.Stdio } {
+    if !(std.os.target() is .Windows) { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$text\n")); return }
+    let k = open("kernel32.dll")
+    let handle = Sys.u1(find(k, "GetStdHandle"), 0xFFFF_FFF5)
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() { bytes.push(text.byte(i)) }
+    bytes.push(13)
+    bytes.push(10)
+    if handle == 0 || handle == 0xFFFF_FFFF_FFFF_FFFF {
+        let _ = Sys.u1(find(k, "AttachConsole"), 0xFFFF_FFFF)
+        let _ = Sys.u1(find(k, "SetConsoleOutputCP"), 65001)
+        let name = to_utf16("CONOUT$$")
+        handle = Sys.u7(find(k, "CreateFileW"), addr(mut name), 0x4000_0000, 3, 0, 3, 0, 0)
+        hold(name)
+    }
+    let wrote: Vec<u8> = Vec.filled<u8>(8, 0u8)
+    let _ = Sys.u7(find(k, "WriteFile"), handle, addr(mut bytes), bytes.len(), addr(mut wrote), 0, 0, 0)
+    hold(bytes)
+}
+
+/// Starts a fresh copy of the app that lives on after this one.
+pub fn start_again() needs { Sys, std.sys.Process, std.sys.Fs } {
+    let exe = exe_path()
+    match std.os.target() {
+        .Windows => reveal(exe)
+        .Linux => {
+            let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+            if (try std.sys.spawn_io(std.sys.command(exe), options)) is .Ok(child) {
+                match std.sys.IoChild.detach(move child) { .Ok(_) => {}, .Err(e) => { let std.sys.IoDetachError { child: left, error: _ } = move e; std.sys.IoChild.abort(move left) } }
+            }
+        }
+        _ => {
+            let app = exe.find(".app/") ?? return
+            let _ = ask("open", ["-n", exe[0..app + 4].clone()])
+        }
+    }
+}

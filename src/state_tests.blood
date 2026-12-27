@@ -32,7 +32,7 @@ test "search puts names that start with the query first" {
     s.query = "NEWS"
     s.search()
     assert s.hits.len() == 2
-    assert s.hits[0] == 1 && s.hits[1] == 0
+    assert s.hits[0] == .Channel(1) && s.hits[1] == .Channel(0)
     s.query = "zzz"
     s.search()
     assert s.hits.is_empty()

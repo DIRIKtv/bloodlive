@@ -27,6 +27,10 @@ pub shareable extern service Sys {
     @indirect fn set_timer(fp: u64, window: u64, id: u64, ms: u32, proc: std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>) -> u64;
     @indirect fn subclass(fp: u64, window: u64, proc: std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>, id: u64, extra: u64) -> i32;
     @indirect fn message(fp: u64, window: u64, msg: u32, wp: u64, lp: u64) -> u64;
+    @indirect fn u4(fp: u64, a: u64, b: u64, c: u64, d: u64) -> u64;
+    @indirect fn u_f2(fp: u64, a: u64, b: i32) -> u64;
+    @indirect fn set_long(fp: u64, a: u64, b: i32, c: u64) -> u64;
+    @indirect fn u7(fp: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64) -> u64;
     @indirect fn i_buf2(fp: u64, @ptr mut out: [u8], @ptr mut size: [u8]) -> i32;
 }
 
@@ -118,6 +122,20 @@ pub fn from_utf16(b: Vec<u8>) -> str {
     out
 }
 
+/// Any text as UTF-16 with a NUL.
+pub fn wide(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in s.chars() {
+        if c == 0 { continue }
+        if c >= 0x10000 {
+            for u in [0xD800 + ((c - 0x10000) >> 10), 0xDC00 + ((c - 0x10000) & 0x3FF)] { out.push((u & 255).to_u8()); out.push((u >> 8).to_u8()) }
+        } else { out.push((c & 255).to_u8()); out.push((c >> 8).to_u8()) }
+    }
+    out.push(0)
+    out.push(0)
+    out
+}
+
 /// ASCII as UTF-16 with a NUL; "|" becomes a NUL too, which is how dialog filters are written.
 pub fn to_utf16(s: str) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -134,21 +152,10 @@ pub fn to_utf16(s: str) -> Vec<u8> {
 /// Has Windows call `proc` (window, message, `id`, time) about sixty times a second, also while it is moving or resizing
 /// this thread's window, and shows `press` each message first (see `pressed`). Elsewhere it does nothing.
 pub fn tick(id: u64, proc: std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>, press: std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>) needs { Sys } {
-    if !(std.os.target() is .Windows) { return }
+    let w = main_window()
     let user = open("user32.dll")
-    let next = find(user, "FindWindowExW")
-    let owner = find(user, "GetWindowThreadProcessId")
     let timer = find(user, "SetTimer")
-    let me = find(open("kernel32.dll"), "GetCurrentThreadId")
-    if next == 0 || owner == 0 || timer == 0 || me == 0 { return }
-    let class = to_utf16("BloodUiWindowClass")
-    let mine = (Sys.p0(me) & 0xFFFF_FFFF).to_u32()
-    let w: u64 = 0
-    while true {
-        w = Sys.find_window(next, 0, w, class, 0)
-        if w == 0 { return }
-        if Sys.i2(owner, w, 0).to_u32() == mine { break }
-    }
+    if w == 0 || timer == 0 { return }
     let _ = Sys.set_timer(timer, w, id, 10, proc)
     let shell = open("comctl32.dll")
     let hook = find(shell, "SetWindowSubclass")
@@ -157,16 +164,40 @@ pub fn tick(id: u64, proc: std.ffi.CFn<fn(u64, u32, u64, u32) -> ()>, press: std
     if hook != 0 && pass != 0 && post != 0 { let _ = Sys.subclass(hook, w, press, post, pass) }
 }
 
+/// The app's window, or 0 anywhere but on Windows. Asked from the thread that opened it.
+pub fn main_window() -> u64 needs { Sys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let user = open("user32.dll")
+    let next = find(user, "FindWindowExW")
+    let owner = find(user, "GetWindowThreadProcessId")
+    let me = find(open("kernel32.dll"), "GetCurrentThreadId")
+    if next == 0 || owner == 0 || me == 0 { return 0 }
+    let class = to_utf16("BloodUiWindowClass")
+    let mine = (Sys.p0(me) & 0xFFFF_FFFF).to_u32()
+    let w: u64 = 0
+    while true {
+        w = Sys.find_window(next, 0, w, class, 0)
+        if w == 0 { return 0 }
+        if Sys.i2(owner, w, 0).to_u32() == mine { return w }
+    }
+    0
+}
+
 /// A press on the title bar makes Windows wait half a second for the mouse to move, with timers stopped. A made-up
 /// move, outside the page, ends that wait. `post` and `pass` are PostMessageW and DefSubclassProc.
 pub fn pressed(window: u64, msg: u32, wp: u64, lp: u64, post: u64, pass: u64) -> u64 needs { Sys } {
     if msg == 0xA1 && wp == 2 { let _ = Sys.message(post, window, 0x200, 0, 0xFFFF_FFFF) }
+    if (msg == 0x83 || msg == 0x84) && is_small(window) {
+        // The small window has no frame at all, but its edges still resize it.
+        if msg == 0x83 { return 0 }
+        return edge(window, lp)
+    }
     Sys.message(pass, window, msg, wp, lp)
 }
 
-/// The folder the running program is in, or "" when the system will not say.
-pub fn exe_dir() -> str needs { Sys, std.sys.Fs } {
-    let path: str = match std.os.target() {
+/// The program's own file, or "" when the system will not say.
+pub fn exe_path() -> str needs { Sys, std.sys.Fs } {
+    match std.os.target() {
         .Windows => {
             let f = find(open("kernel32.dll"), "GetModuleFileNameW")
             let buf: Vec<u8> = Vec.filled<u8>(4096, 0u8)
@@ -185,26 +216,41 @@ pub fn exe_dir() -> str needs { Sys, std.sys.Fs } {
             std.text.from_utf8_slice(buf.view_of()[0..end]) ?? ""
         }
     }
+}
+
+/// The folder the running program is in.
+pub fn exe_dir() -> str needs { Sys, std.sys.Fs } {
+    let path = exe_path()
     let cut: u64 = 0
     for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { cut = i } }
     path[0..cut].clone()
 }
 
-/// Asks for a playlist file with the system's own dialog. "" when cancelled or unavailable.
+/// What a file dialog asks for.
+pub struct Asking { pub title: str, pub filter: str, pub globs: str, pub name: str = "", pub save: bool = false }
+
+pub const PLAYLIST: Asking = Asking { title: "Choose a playlist", filter: "Playlists", globs: "*.m3u *.m3u8" }
+pub const BACKUP_OUT: Asking = Asking { title: "Save a backup", filter: "BloodLive backups", globs: "*.json", name: "BloodLive-backup.json", save: true }
+pub const BACKUP_IN: Asking = Asking { title: "Choose a backup", filter: "BloodLive backups", globs: "*.json" }
+
+/// Asks for a file with the system's own dialog. "" when cancelled or unavailable.
 /// Blocks, so it runs on a worker.
-pub fn pick_playlist() -> str needs { Sys, std.sys.Process } {
+pub fn pick(a: Asking) -> str needs { Sys, std.sys.Process } {
     match std.os.target() {
         .Windows => {
             let dll = open("comdlg32.dll")
             if dll == 0 { return "" }
-            let show = find(dll, "GetOpenFileNameW")
+            let show = find(dll, if a.save { "GetSaveFileNameW" } else { "GetOpenFileNameW" })
             let front = find(open("user32.dll"), "GetForegroundWindow")
             if show == 0 { return "" }
             // OPENFILENAMEW, 152 bytes on 64-bit Windows.
             let ofn: Vec<u8> = Vec.filled<u8>(152, 0u8)
             let file: Vec<u8> = Vec.filled<u8>(8192, 0u8)
-            let filter = to_utf16("Playlists (*.m3u, *.m3u8)|*.m3u;*.m3u8|All files|*.*|")
-            let title = to_utf16("Choose a playlist")
+            let start = wide(a.name)
+            for i in 0..start.len() { file[i] = start[i] }
+            let filter = to_utf16("${a.filter}|${a.globs.replace(" ", ";")}|All files|*.*|")
+            let title = wide(a.title)
+            let ending = to_utf16("json")
             put32(mut ofn, 0, 152)
             if front != 0 { put(mut ofn, 8, Sys.p0(front)) }
             put(mut ofn, 24, addr(mut filter))
@@ -212,29 +258,33 @@ pub fn pick_playlist() -> str needs { Sys, std.sys.Process } {
             put(mut ofn, 48, addr(mut file))
             put32(mut ofn, 56, 4096)
             put(mut ofn, 88, addr(mut title))
-            // Explorer style, file must exist, keep the working directory.
-            put32(mut ofn, 96, 0x0008_1808)
+            // Explorer style, keep the working directory; an existing file is needed, or asked about.
+            put32(mut ofn, 96, if a.save { 0x0008_080A } else { 0x0008_1808 })
+            if a.save { put(mut ofn, 104, addr(mut ending)) }
             let ok = Sys.i1(show, addr(mut ofn))
             let picked = if ok != 0 { from_utf16(file) } else { "" }
             hold(filter)
             hold(title)
+            hold(ending)
             hold(ofn)
             picked
         }
         .Linux => {
-            let a = ask("zenity", ["--file-selection", "--title=Choose a playlist", "--file-filter=Playlists | *.m3u *.m3u8", "--file-filter=All files | *"])
-            if a is .Some(path) { return path }
-            ask("kdialog", ["--getopenfilename", ".", "*.m3u *.m3u8|Playlists"]) ?? ""
+            let args: Vec<str> = ["--file-selection", "--title=${a.title}", "--file-filter=${a.filter} | ${a.globs}", "--file-filter=All files | *"]
+            if a.save { args.push("--save"); args.push("--confirm-overwrite"); args.push("--filename=${a.name}") }
+            if ask("zenity", args) is .Some(path) { return path }
+            ask("kdialog", [if a.save { "--getsavefilename" } else { "--getopenfilename" }, if a.save { a.name.clone() } else { "." }, "${a.globs}|${a.filter}"]) ?? ""
         }
-        _ => ask("osascript", ["-e", "POSIX path of (choose file with prompt \"Choose a playlist\")"]) ?? ""
+        _ => if a.save { ask("osascript", ["-e", "POSIX path of (choose file name with prompt \"${a.title}\" default name \"${a.name}\")"]) ?? "" }
+            else { ask("osascript", ["-e", "POSIX path of (choose file with prompt \"${a.title}\")"]) ?? "" }
     }
 }
 
 /// Keeps a buffer C still points at alive to this line.
-priv fn hold(_b: Vec<u8>) {}
+fn hold(_b: Vec<u8>) {}
 
 /// `None` when the program is not installed; "" when the dialog was cancelled.
-priv fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+fn ask(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     for a in args { cmd.args.push(a.clone()) }
     let got = try std.sys.run_bytes(cmd, 65536)

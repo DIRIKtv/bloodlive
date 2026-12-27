@@ -131,3 +131,10 @@ pub fn upper(s: str) -> str {
     }
     out
 }
+
+/// "a, b, c".
+pub fn listed(parts: [str]) -> str {
+    let out = ""
+    for i in 0..parts.len() { out = if i == 0 { parts[i].clone() } else { "$out, ${parts[i]}" } }
+    out
+}

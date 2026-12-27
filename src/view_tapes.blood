@@ -1,0 +1,222 @@
+/// The Recordings page, and the page about how streams behave.
+namespace bloodlive.view
+
+/// A list row on a card: an icon, two lines of text and whatever `end` adds.
+priv fn item(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, i: u64, icon: bloodlive.icon.Icon, ink: u32, name: str, sub: str, w: f32, room: f32, end: |mut ui.View<bloodlive.Msg>| -> ()) {
+    let sk = s.skin()
+    if i > 0 { v.rect("r$i", ui.Box { h: bloodlive.theme.fixed(1.0), style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(sk.line)) }) }) }
+    v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(68.0), gap: 14.0, align: .Center, pad: ui.Insets { left: 22.0, right: 14.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        bloodlive.icon.show(mut v, "i", icon, 19.0, bloodlive.theme.ink(ink))
+        v.col("t", ui.Box { w: bloodlive.theme.fixed(w - 76.0 - room), h: .Hug, gap: 2.0 }) { mut v =>
+            bloodlive.theme.line(mut v, "n", name, 15.0, bloodlive.theme.SEMIBOLD, sk.text, w - 80.0 - room)
+            bloodlive.theme.line(mut v, "s", sub, 13.0, bloodlive.theme.REGULAR, sk.muted, w - 80.0 - room)
+        }
+        v.space()
+        end(mut v)
+    }
+}
+
+priv fn heading(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, name: str) {
+    v.row(key, ui.Box { h: bloodlive.theme.fixed(34.0), align: .Center }) { mut v =>
+        bloodlive.theme.say(mut v, "t", sk.cap(name), 20.0, bloodlive.theme.SEMIBOLD, sk.text)
+        v.describe_heading()
+    }
+}
+
+pub fn tapes(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
+    let w = std.f32.floor(std.num.min(vp.w - EDGE * 2.0, 860.0))
+    let age = s.age()
+
+    v.scroll("tapes", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
+        v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
+            v.row("top", ui.Box { h: bloodlive.theme.fixed(44.0), align: .Center, gap: 10.0 }) { mut v =>
+                bloodlive.fx.split(mut v, "t", sk.cap("Recordings"), 32.0, bloodlive.theme.SEMIBOLD, sk.text, age)
+                v.space()
+                if s.room > 0 && s.room < 0xFFFF_FFFF_FFFF { bloodlive.theme.say(mut v, "free", "${bloodlive.size_text(s.room)} free", 13.5, bloodlive.theme.MEDIUM, sk.muted) }
+                button(sk, mut v, "dir", .Some(.Folder), "Open folder", .Quiet, .OpenTapes)
+            }
+            if s.recs.len() > 0 {
+                heading(sk, mut v, "h1", "Recording now")
+                v.col("now", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1))) }) { mut v =>
+                    for i in 0..s.recs.len() {
+                        let r = s.recs[i]
+                        let until = if r.stop > 0 { ", until ${s.clock(r.stop)}" } else { "" }
+                        item(s, mut v, i, .Rec, sk.live, if r.title.is_empty() { r.channel.clone() } else { "${r.title}, ${r.channel}" }, "${bloodlive.length_text((s.now - r.started).to_f64())}, ${bloodlive.size_text(r.bytes)}$until", w, 120.0) { mut v =>
+                            button(sk, mut v, "stop", .Some(.Square), "Stop", .Quiet, .StopRec(i))
+                        }
+                    }
+                }
+            }
+            if s.cfg.bookings.len() > s.recs.len() || (s.cfg.bookings.len() > 0 && s.recs.is_empty()) {
+                heading(sk, mut v, "h2", "Coming up")
+                v.col("next", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 2))) }) { mut v =>
+                    let n: u64 = 0
+                    for i in 0..s.cfg.bookings.len() {
+                        let b = s.cfg.bookings[i]
+                        let on = false
+                        for r in s.recs { if r.key == b.key() { on = true } }
+                        if on { continue }
+                        let lost = s.by_url.lookup(b.url).is_none()
+                        item(s, mut v, n, .Clock, sk.soft, b.title, if lost { "${b.channel}, not in the source that is open now" } else { "${b.channel}, ${s.day(b.start)} ${s.clock(b.start)} to ${s.clock(b.stop)}" }, w, 60.0) { mut v =>
+                            icon_button(sk, mut v, "x", .Close, "Don't record ${b.title}", 38.0, sk.soft, .Unbook(i))
+                        }
+                        n += 1
+                    }
+                }
+                bloodlive.theme.say(mut v, "open", "BloodLive has to be open for these to be recorded.", 13.0, bloodlive.theme.REGULAR, sk.muted)
+            }
+            if s.cfg.rules.len() > 0 {
+                heading(sk, mut v, "h3", "Every time")
+                v.col("rules", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 3))) }) { mut v =>
+                    for i in 0..s.cfg.rules.len() {
+                        let r = s.cfg.rules[i]
+                        item(s, mut v, i, .Refresh, sk.soft, r.title, r.channel, w, 60.0) { mut v => icon_button(sk, mut v, "x", .Close, "Stop recording ${r.title} every time", 38.0, sk.soft, .Unrule(i)) }
+                    }
+                }
+            }
+            if s.recs.len() > 0 || s.cfg.bookings.len() > 0 || s.cfg.rules.len() > 0 { if s.tapes.len() > 0 { heading(sk, mut v, "h4", "Saved") } }
+            if s.tapes.is_empty() && s.recs.is_empty() && s.cfg.bookings.is_empty() && s.cfg.rules.is_empty() {
+                v.col("none", ui.Box { h: bloodlive.theme.fixed(std.num.max(vp.h - 280.0, 200.0)), align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                    bloodlive.icon.show(mut v, "i", .Rec, 34.0, bloodlive.theme.ink(sk.soft))
+                    bloodlive.theme.say(mut v, "t", "Nothing recorded yet", 20.0, bloodlive.theme.SEMIBOLD, sk.text)
+                    bloodlive.theme.say(mut v, "b", "Press R while watching, or pick a programme in the guide.", 14.5, bloodlive.theme.REGULAR, sk.muted)
+                    v.rect("g", ui.Box { w: bloodlive.theme.fixed(1.0), h: bloodlive.theme.fixed(6.0) })
+                    button(sk, mut v, "guide", .Some(.Guide), "Open the guide", .Quiet, .Go(.Guide))
+                }
+            }
+            if s.tapes.len() > 0 {
+                v.col("saved", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 4))) }) { mut v =>
+                    // A long shelf would cost a build of every row.
+                    for i in 0..std.num.min(s.tapes.len(), 200) {
+                        let t = s.tapes[i]
+                        let busy = false
+                        for r in s.recs { if t.path.starts_with(r.base) { busy = true } }
+                        let left = if s.seen.find("file", 0, t.path) is .Some(k) { if s.seen.list[k].done { ", watched" } else { ", ${s.seen.list[k].pos * 100 / std.num.max(s.seen.list[k].length, 1)}% watched" } } else { "" }
+                        item(s, mut v, i, if busy { .Rec } else { .Film }, if busy { sk.live } else { sk.muted }, t.name, "${s.day(t.at)} ${s.clock(t.at)}, ${bloodlive.size_text(t.bytes)}$left", w, 210.0) { mut v =>
+                            if s.erasing == t.path {
+                                button(sk, mut v, "sure", .None, "Delete it", .Danger, .EraseTape(i))
+                                icon_button(sk, mut v, "no", .Close, "Keep it", 38.0, sk.soft, .EraseTape(1_000_000))
+                                return
+                            }
+                            button(sk, mut v, "play", .Some(.Play), "Watch", .Quiet, .PlayTape(i))
+                            if !busy { icon_button(sk, mut v, "rm", .Trash, "Delete ${t.name}", 38.0, sk.soft, .EraseTape(i)) }
+                        }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+// --- Streams ---
+
+/// "4.2 Mbit/s" from bytes a second.
+pub fn rate_text(bytes: f32) -> str { let t = (bytes * 8.0 / 100_000.0 + 0.5).to_u64(); "${t / 10}.${t % 10} Mbit/s" }
+
+/// The numbers of the stream that is playing, and how fast it has been arriving.
+pub fn stream_facts(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    let last = if s.samples.len() > 0 { s.samples[s.samples.len() - 1] } else { bloodlive.health.Sample { rate: 0.0, buffer: 0.0, drops: 0.0 } }
+    let lost: f32 = 0.0
+    for x in s.samples { lost += x.drops }
+    // What arrives comes in bursts, so the figure is an average over ten seconds.
+    let sum: f32 = 0.0
+    let n: u64 = 0
+    for i in (if s.samples.len() > 10 { s.samples.len() - 10 } else { 0 })..s.samples.len() { sum += s.samples[i].rate; n += 1 }
+    let rows: [(str, str); 6] = [
+        ("Picture", if s.quality.is_empty() { "None yet" } else { "${s.video_w} by ${s.quality}" })
+        ("Formats", if s.codecs.is_empty() { "Unknown" } else { s.codecs.clone() })
+        ("Decoded by", if s.decoder.is_empty() || s.decoder == "no" { "Processor" } else { "Graphics card (${s.decoder.replace("-copy", "")})" })
+        ("Arriving", if n == 0 { "Nothing yet" } else { rate_text(sum / n.to_f32()) })
+        ("Ready ahead", "${std.num.max(last.buffer, 0.0).to_u64()} s")
+        ("Dropped pictures", "${lost.to_u64()} in the last 90 s")
+    ]
+    for i in 0..6u64 {
+        v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(22.0), align: .Center }) { mut v =>
+            v.row("a", ui.Box { w: bloodlive.theme.fixed(132.0), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", rows[i].0, 13.5, bloodlive.theme.REGULAR, sk.muted) }
+            bloodlive.theme.line(mut v, "b", rows[i].1, 13.5, bloodlive.theme.SEMIBOLD, sk.text, w - 136.0)
+        }
+    }
+    chart(s, mut v, w, 64.0)
+}
+
+/// The last ninety seconds of what arrived, a bar each.
+priv fn chart(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, h: f32) {
+    let sk = s.skin()
+    let most: f32 = 1.0
+    for x in s.samples { if x.rate > most { most = x.rate } }
+    v.canvas("chart", ui.Size { w, h }) { mut c, _ =>
+        c.line(ui.canvas.Pt.new(0.0, h - 0.5), ui.canvas.Pt.new(w, h - 0.5), ui.canvas.StrokeStyle { width: 1.0, ink: bloodlive.theme.ink(sk.line) })
+        let step = w / 90.0
+        let at = 90 - std.num.min(s.samples.len(), 90)
+        for x in s.samples {
+            let px = (at.to_f32() + 0.5) * step
+            let tall = std.num.max((h - 6.0) * x.rate / most, 1.0)
+            // A second in which pictures were dropped stands out.
+            c.line(ui.canvas.Pt.new(px, h - 2.0), ui.canvas.Pt.new(px, h - 2.0 - tall), ui.canvas.StrokeStyle { width: std.num.max(step - 1.2, 1.0), ink: bloodlive.theme.ink(if x.drops > 0.0 { sk.live } else { sk.fill }) })
+            at += 1
+        }
+    }
+    v.describe_image("How fast the stream arrived over the last ninety seconds")
+}
+
+pub fn health(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
+    let w = std.f32.floor(std.num.min(vp.w - EDGE * 2.0, 860.0))
+    let age = s.age()
+    v.scroll("health", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
+        v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
+            v.row("top", ui.Box { h: bloodlive.theme.fixed(44.0), align: .Center, gap: 6.0 }) { mut v =>
+                icon_button(sk, mut v, "b", .Left, "Back to Settings", 40.0, sk.soft, .Go(.Settings))
+                bloodlive.fx.split(mut v, "t", sk.cap("Stream health"), 32.0, bloodlive.theme.SEMIBOLD, sk.text, age)
+            }
+            let half = std.f32.floor((w - GAP) / 2.0)
+            v.row("cards", ui.Box { h: .Hug, gap: GAP }) { mut v =>
+                v.col("now", ui.Box { w: bloodlive.theme.fixed(half), h: bloodlive.theme.fixed(304.0), gap: 7.0, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1))), pad: ui.Insets.all(24.0) }) { mut v =>
+                    bloodlive.theme.line(mut v, "h", if s.on_air() { air(s).0 } else { "Nothing is playing" }, 17.0, bloodlive.theme.SEMIBOLD, sk.text, half - 48.0)
+                    v.rect("g", ui.Box { w: bloodlive.theme.fixed(1.0), h: bloodlive.theme.fixed(4.0) })
+                    if s.on_air() { stream_facts(s, mut v, half - 48.0) } else { bloodlive.theme.say(mut v, "t", "Watch a channel and its numbers show here.", 14.0, bloodlive.theme.REGULAR, sk.muted) }
+                }
+                v.col("acc", ui.Box { w: bloodlive.theme.fixed(half), h: bloodlive.theme.fixed(304.0), gap: 10.0, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 2))), pad: ui.Insets.all(24.0) }) { mut v => account(s, mut v, half - 48.0) }
+            }
+            heading(sk, mut v, "ht", "Channels that gave trouble")
+            let list = s.health.worst()
+            if list.is_empty() {
+                bloodlive.theme.say(mut v, "none", "None so far. Channels that fail to open or stop to buffer are counted here, on this computer only.", 14.0, bloodlive.theme.REGULAR, sk.muted)
+                return
+            }
+            v.col("list", ui.Box { h: .Hug, style: v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 3))) }) { mut v =>
+                for i in 0..std.num.min(list.len(), 30) {
+                    let t = s.health.list[list[i]]
+                    let wait = if t.starts > 0 { let ms = t.waited / t.starts; ", ${ms / 1000}.${ms / 100 % 10} s to start" } else { "" }
+                    let times: fn(u64) -> str = { n => if n == 1 { "once" } else { "$n times" } }
+                    item(s, mut v, i, .Pulse, if t.fails * 2 > t.opens { sk.live } else { sk.muted }, t.name, "Opened ${times(t.opens)}, failed ${times(t.fails)}, stopped to buffer ${times(t.stalls)}$wait", w, 110.0) { mut v =>
+                        if s.by_url.lookup(t.url) is .Some(ix) { button(sk, mut v, "w", .None, "Watch", .Quiet, .Play(ix)) }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+/// What the provider says about the login.
+pub fn account(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    bloodlive.theme.say(mut v, "h", "Your provider", 17.0, bloodlive.theme.SEMIBOLD, sk.text)
+    let .Some(a) = s.account else {
+        v.col("t", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", if s.is_xtream() { "Waiting for the provider to answer." } else { "Only provider logins report their streams and end date. This source is a playlist." }, 14.0, bloodlive.theme.REGULAR, sk.muted) }
+        return
+    }
+    let used = s.in_use()
+    v.row("n", ui.Box { h: .Hug, align: .End, gap: 10.0 }) { mut v =>
+        bloodlive.theme.say(mut v, "a", if a.most > 0 { "$used of ${a.most}" } else { "$used" }, 40.0, bloodlive.theme.SEMIBOLD, if a.most > 0 && used >= a.most { sk.live } else { sk.text })
+        v.col("u", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v => bloodlive.theme.say(mut v, "b", if a.most == 1 { "stream in use" } else { "streams in use" }, 14.5, bloodlive.theme.REGULAR, sk.soft) }
+    }
+    if a.most > 0 { progress(sk, mut v, "bar", w, used.to_f32() / a.most.to_f32()) }
+    bloodlive.theme.say(mut v, "m", "${s.ours()} here${if used > s.ours() { ", ${used - s.ours()} on other devices" } else { "" }}", 13.5, bloodlive.theme.REGULAR, sk.muted)
+    v.space()
+    let ends = if s.days_left() is .Some(d) { if d < 0 { "It ended on ${s.date(a.ends)}." } else if d == 0 { "It ends today." } else { "${if d == 1 { "1 day" } else { "$d days" }} left, until ${s.date(a.ends)}." } } else { "It has no end date." }
+    bloodlive.theme.say(mut v, "e", ends, 14.5, bloodlive.theme.MEDIUM, sk.soft)
+    if !a.state.is_empty() { bloodlive.theme.say(mut v, "s", "${if a.trial { "Trial" } else { "Subscription" }}, ${bloodlive.text.lower(a.state)}", 13.5, bloodlive.theme.REGULAR, sk.muted) }
+}

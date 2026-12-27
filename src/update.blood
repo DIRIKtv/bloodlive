@@ -73,3 +73,96 @@ pub fn plain_notes(notes: str) -> Vec<str> {
     }
     out
 }
+
+priv fn up_from(path: str) -> str { std.path.parent(path) ?? "" }
+
+/// The folder or app that holds `exe`, which a new version takes the place of.
+priv fn home_of(exe: str) -> str {
+    let up = up_from(exe)
+    if std.os.target() is .MacOs && up.ends_with(".app/Contents/MacOS") { return up_from(up_from(up)) }
+    up
+}
+
+/// Unpacks `pack` beside `exe` and swaps the new files in. The running ones are renamed to end in
+/// ".old", which every system allows, and are swept away at the next start. Says what went wrong, or nothing.
+pub fn unpack(pack: str, exe: str, windows: str) -> str needs { std.sys.Process, std.sys.Fs, bloodlive.native.Sys } {
+    let home = home_of(exe)
+    let app = home.ends_with(".app")
+    let stage = std.path.join(if app { up_from(home) } else { home.clone() }, ".bloodlive-new")
+    let _ = try std.sys.Fs.remove_tree(stage)
+    if (try std.sys.Fs.make_dir_all(stage)).is_err() { return "The folder BloodLive is in cannot be changed. Get the new version from its releases page." }
+    let ok = match std.os.target() {
+        // The system's own tar reads zip files; one from Git or MSYS may not.
+        .Windows => bloodlive.native.went("$windows\\System32\\tar.exe", ["-xf", pack.clone(), "-C", stage.clone()])
+        .Linux => bloodlive.native.went("tar", ["-xzf", pack.clone(), "-C", stage.clone()])
+        _ => bloodlive.native.went("ditto", ["-x", "-k", pack.clone(), stage.clone()])
+    }
+    let why = if ok { swap(stage, home, exe, app) } else { "The download could not be unpacked." }
+    let _ = try std.sys.Fs.remove_tree(stage)
+    why
+}
+
+/// Moves the one folder in `stage` over `home`, putting everything back if any file refuses.
+pub fn swap(stage: str, home: str, exe: str, app: bool) -> str needs { std.sys.Fs } {
+    let .Ok(top) = try std.sys.Fs.list(stage) else { return "The download could not be read." }
+    let from: str = ""
+    for e in top { if e.kind is .Dir && (!app || e.name.ends_with(".app")) { from = std.path.join(stage, e.name) } }
+    if from.is_empty() { return "The download holds something else." }
+    if app {
+        let old = "$home.old"
+        let _ = try std.sys.Fs.remove_tree(old)
+        if (try std.sys.Fs.rename(home, old)).is_err() { return "BloodLive cannot be replaced where it is. Get the new version from its releases page." }
+        if (try std.sys.Fs.rename(from, home)).is_err() { let _ = try std.sys.Fs.rename(old, home); return "The new version could not be moved into place." }
+        return ""
+    }
+    let files: Vec<str> = []
+    walk(from, "", mut files)
+    // The program keeps the name it has here.
+    let mine = bloodlive.file_name(exe)
+    let moved: Vec<str> = []
+    let failed = false
+    for f in files {
+        let into = std.path.join(home, if f == "BloodLive.exe" || f == "bloodlive" { mine } else { f })
+        let _ = try std.sys.Fs.make_dir_all(up_from(into))
+        let _ = try std.sys.Fs.remove("$into.old")
+        let had = std.sys.Fs.exists(into) ?? false
+        if had && (try std.sys.Fs.rename(into, "$into.old")).is_err() { failed = true; break }
+        if (try std.sys.Fs.rename(std.path.join(from, f), into)).is_err() {
+            if had { let _ = try std.sys.Fs.rename("$into.old", into) }
+            failed = true
+            break
+        }
+        moved.push(into)
+    }
+    if !failed { return "" }
+    for into in moved { let _ = try std.sys.Fs.remove(into); let _ = try std.sys.Fs.rename("$into.old", into) }
+    "Some of BloodLive's files cannot be replaced where it is. Get the new version from its releases page."
+}
+
+priv fn walk(root: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let .Ok(list) = try std.sys.Fs.list(if under.is_empty() { root.clone() } else { std.path.join(root, under) }) else { return }
+    for e in list {
+        let name = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        if e.kind is .Dir { walk(root, name, mut out) } else { out.push(name) }
+    }
+}
+
+/// Removes what the last update left behind.
+pub fn sweep(exe: str) needs { std.sys.Fs } {
+    let home = home_of(exe)
+    if home.is_empty() { return }
+    if home.ends_with(".app") { let _ = try std.sys.Fs.remove_tree("$home.old"); return }
+    let files: Vec<str> = []
+    // Only beside the program and its fonts, never a wider search.
+    for sub in ["", "fonts"] {
+        let dir = if sub.is_empty() { home.clone() } else { std.path.join(home, sub) }
+        let .Ok(list) = try std.sys.Fs.list(dir) else { continue }
+        for e in list { if e.kind is .File && (ends_old(e.name) || e.name == "${bloodlive.file_name(exe)}.old") { files.push(std.path.join(dir, e.name)) } }
+    }
+    for f in files { let _ = try std.sys.Fs.remove(f) }
+}
+
+priv fn ends_old(name: str) -> bool {
+    for end in ["BloodLive.exe.old", "bloodlive.old", "libmpv-2.dll.old", ".ttf.old", "OFL.txt.old", "LICENSE.old", "THIRD-PARTY.md.old", "install.sh.old", "bloodlive.png.old", "bloodlive.desktop.old"] { if name.ends_with(end) { return true } }
+    name.starts_with("OFL") && name.ends_with(".old")
+}

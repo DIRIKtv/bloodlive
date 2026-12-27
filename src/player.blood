@@ -9,12 +9,37 @@ priv struct Api {
     rc_new: u64, rc_update: u64, rc_render: u64, rc_free: u64
 }
 
+/// `Ended` is the end of a film or a recording. Live TV has none; when a stream stops that is a failure.
 @derive(Copy, Eq, Show)
-pub enum Phase { Idle, Opening, Playing, Failed }
+pub enum Phase { Idle, Opening, Playing, Failed, Ended }
+
+/// The big picture, one of several pictures side by side, or a player that only writes a file.
+@derive(Copy, Eq)
+pub enum Role { Main, Tile, Recorder }
+
+/// Something to play.
+pub struct Item {
+    pub url: str
+    pub agent: str = ""
+    pub referer: str = ""
+    pub live: bool = true
+    /// Seconds from the start, for something left halfway.
+    pub start: i64 = 0
+    /// Minutes kept for going back, and the folder for them. No folder keeps a little in memory.
+    pub rewind: u64 = 0
+    pub keep: str = ""
+    /// Sound against picture, in milliseconds.
+    pub delay: i64 = 0
+}
+
+/// Where playback is and what can be reached, in seconds on the stream's own clock.
+@derive(Copy)
+pub struct Reach { pub pos: f64 = 0.0, pub from: f64 = 0.0, pub to: f64 = 0.0, pub length: f64 = 0.0 }
 
 pub struct Track { pub id: str, pub kind: str, pub label: str, pub on: bool }
 
 pub struct Player {
+    pub role: Role = .Main
     priv api: Api
     priv h: u64
     priv ctx: u64
@@ -34,7 +59,23 @@ pub struct Player {
     pub fps: f64 = 0.0
     pub buffered: f64 = 0.0
     pub codec: str = ""
+    pub sound: str = ""
+    pub decoder: str = ""
+    /// Bytes arriving each second, and pictures dropped so far.
+    pub rate: f64 = 0.0
+    pub drops: f64 = 0.0
+    pub reach: Reach = Reach {}
+    /// Bytes of live TV kept on disk since the channel was opened.
+    pub kept: u64 = 0
     pub tracks: Vec<Track> = []
+    pub item: Item = Item { url: "" }
+    /// How often a live stream that stopped was opened again without asking.
+    pub again: u64 = 0
+    /// Where the stream is being written, without the ending, and how many files that made so far.
+    pub tape: str = ""
+    pub part: u64 = 0
+    priv sharpen: u64 = 0
+    priv sharp: str = ""
 }
 
 /// Where libmpv may be: beside the app first, then wherever the system keeps it.
@@ -47,7 +88,7 @@ pub fn places(dir: str) -> Vec<str> {
 }
 
 /// A player that ignores every request, for when there is no usable libmpv.
-priv fn silent() -> Player {
+pub fn silent() -> Player {
     let none = Api { create: 0, init: 0, set_opt: 0, set: 0, get: 0, get_text: 0, cmd: 0, wait: 0, free: 0, destroy: 0, rc_new: 0, rc_update: 0, rc_render: 0, rc_free: 0 }
     Player { api: none, h: 0, ctx: 0, mem: [], px: [] }
 }
@@ -56,7 +97,7 @@ priv fn silent() -> Player {
 pub fn Player.ready(p: Player) -> bool { p.h != 0 }
 
 /// Starts libmpv. When it is missing or too old the player is not `ready`.
-pub fn open(dir: str, software: bool) -> Player needs { bloodlive.native.Sys } {
+pub fn open(dir: str, role: Role, software: bool) -> Player needs { bloodlive.native.Sys } {
     let m: u64 = 0
     for p in places(dir) {
         m = bloodlive.native.open(p)
@@ -76,17 +117,22 @@ pub fn open(dir: str, software: bool) -> Player needs { bloodlive.native.Sys } {
     let h = bloodlive.native.Sys.p0(api.create)
     if h == 0 { return silent() }
     let opts = [
-        "vo=libmpv", "terminal=no", "config=no", "load-scripts=no", "ytdl=no", "osc=no"
+        "terminal=no", "config=no", "load-scripts=no", "ytdl=no", "osc=no"
         "input-default-bindings=no", "keep-open=no", "idle=yes", "audio-client-name=BloodLive"
         "cache=yes", "demuxer-max-bytes=64MiB", "demuxer-max-back-bytes=16MiB", "cache-pause-initial=no"
-        "network-timeout=20", "sws-fast=yes", "sub-auto=no"
+        "network-timeout=20", "sws-fast=yes", "sub-auto=no", "zimg-scaler=spline36", "zimg-fast=yes"
     ]
     for o in opts { set_opt(api, h, o) }
-    set_opt(api, h, if software { "hwdec=no" } else { "hwdec=auto-copy-safe" })
+    set_opt(api, h, if role == .Recorder { "vo=null" } else { "vo=libmpv" })
+    set_opt(api, h, if software || role == .Recorder { "hwdec=no" } else { "hwdec=auto-copy-safe" })
+    // A recorder only passes the stream on; decoding none of it leaves the processor free.
+    if role == .Recorder { for o in ["ao=null", "vd-lavc-skipframe=all", "vd-lavc-skiploopfilter=all", "vd-lavc-threads=1"] { set_opt(api, h, o) } }
+    if role == .Tile { set_opt(api, h, "mute=yes") }
     if bloodlive.native.Sys.i1(api.init, h) < 0 {
         bloodlive.native.Sys.v1(api.destroy, h)
         return silent()
     }
+    if role == .Recorder { return Player { role, api, h, ctx: 0, mem: [], px: [] } }
     let mem: Vec<u8> = Vec.filled<u8>(256, 0u8)
     let base = bloodlive.native.addr(mut mem)
     // [0] context, [16] "sw", [32] "rgba", [48] width and height, [56] stride, [64..] parameters.
@@ -99,7 +145,7 @@ pub fn open(dir: str, software: bool) -> Player needs { bloodlive.native.Sys } {
         return silent()
     }
     let ctx = bloodlive.native.get(mem, 0)
-    Player { api, h, ctx, mem: move mem, px: [] }
+    Player { role, api, h, ctx, mem: move mem, px: [] }
 }
 
 priv fn set_opt(api: Api, h: u64, pair: str) needs { bloodlive.native.Sys } {
@@ -144,33 +190,124 @@ pub fn load_command(url: str) -> str {
     out
 }
 
-pub fn Player.play(mut p: Player, c: bloodlive.m3u.Channel) needs { bloodlive.native.Sys } {
+/// Runs one mpv command line. False when mpv refused it.
+pub fn Player.command(p: Player, line: str) -> bool needs { bloodlive.native.Sys } {
+    if p.h == 0 { return false }
+    let text = bloodlive.native.text(line)
+    bloodlive.native.Sys.i_text(p.api.cmd, p.h, text) >= 0
+}
+
+pub fn Player.play(mut p: Player, move item: Item) needs { bloodlive.native.Sys } {
+    p.item = move item
+    p.again = 0
+    p.load()
+}
+
+priv fn Player.load(mut p: Player) needs { bloodlive.native.Sys } {
     if p.h == 0 { return }
-    p.set("user-agent", if c.agent.is_empty() { "BloodLive/0.2" } else { c.agent })
-    p.set("referrer", c.referer)
+    p.set("user-agent", if p.item.agent.is_empty() { "BloodLive/0.3" } else { p.item.agent })
+    p.set("referrer", p.item.referer)
     p.set("pause", "no")
+    p.set("speed", "1")
     p.set("aid", "auto")
     p.set("sid", "no")
+    p.set("start", if p.item.start > 0 { "${p.item.start}" } else { "none" })
+    p.set("audio-delay", seconds(p.item.delay))
+    if p.role == .Main {
+        // Going back needs what was shown kept. mpv holds the index of it in memory, about two
+        // megabytes a minute at most, and the stream itself in a file that vanishes when it closes.
+        let disk = p.item.rewind > 0 && !p.item.keep.is_empty()
+        if disk { p.set("demuxer-cache-dir", p.item.keep) }
+        p.set("cache-on-disk", if disk { "yes" } else { "no" })
+        p.set("demuxer-max-back-bytes", if disk { "${p.item.rewind * 2 + 16}MiB" } else if p.item.rewind > 0 { "160MiB" } else { "16MiB" })
+        p.set("force-seekable", if p.item.live && p.item.rewind > 0 { "yes" } else { "no" })
+    }
+    // Opening a file again would empty it, so a stream that comes back goes on in a new one.
+    if !p.tape.is_empty() {
+        p.part += 1
+        p.set("stream-record", p.tape_path())
+    }
     p.paused = false
     p.stalled = false
     p.why = ""
     p.video_w = 0
     p.video_h = 0
     p.codec = ""
+    p.sound = ""
+    p.reach = Reach {}
+    p.kept = 0
     p.tracks.clear()
     p.phase = .Opening
-    let line = bloodlive.native.text(load_command(c.url))
-    if bloodlive.native.Sys.i_text(p.api.cmd, p.h, line) < 0 {
+    if !p.command(load_command(p.item.url)) {
         p.phase = .Failed
         p.why = "This stream address could not be opened."
     }
 }
 
+/// Opens the same thing again from the start, or from live.
+pub fn Player.reload(mut p: Player) needs { bloodlive.native.Sys } { p.load() }
+
+pub fn Player.tape_path(p: Player) -> str { if p.part < 2 { "${p.tape}.ts" } else { "${p.tape} (part ${p.part}).ts" } }
+
+/// Writes the stream to `base`.ts from here on, or stops with "".
+pub fn Player.record(mut p: Player, base: str) needs { bloodlive.native.Sys } {
+    p.tape = base.clone()
+    p.part = if base.is_empty() || p.phase == .Idle { 0 } else { 1 }
+    if base.is_empty() || p.part == 1 { p.set("stream-record", if base.is_empty() { "" } else { p.tape_path() }) }
+}
+
+/// Milliseconds as mpv's seconds: -150 is "-0.150".
+pub fn seconds(ms: i64) -> str {
+    let n = if ms < 0 { 0 - ms } else { ms }
+    let part = n % 1000
+    "${if ms < 0 { "-" } else { "" }}${n / 1000}.${if part < 10 { "00" } else if part < 100 { "0" } else { "" }}$part"
+}
+
 pub fn Player.stop(mut p: Player) needs { bloodlive.native.Sys } {
     if p.h == 0 { return }
-    let line = bloodlive.native.text("stop")
-    let _ = bloodlive.native.Sys.i_text(p.api.cmd, p.h, line)
+    let _ = p.command("stop")
     p.phase = .Idle
+    p.item = Item { url: "" }
+}
+
+/// Goes to `at` seconds on the stream's clock, kept inside what can be reached.
+pub fn Player.seek(mut p: Player, at: f64) needs { bloodlive.native.Sys } {
+    let to = if p.reach.to > p.reach.from { std.num.clamp(at, p.reach.from, p.reach.to) } else if at > 0.0 { at } else { 0.0 }
+    let _ = p.command("seek ${seconds((to * 1000.0).to_i64())} absolute")
+    p.reach.pos = to
+}
+
+/// Colours a viewer can give subtitles, as names and as mpv writes them.
+pub const INKS: [str; 5] = ["White", "Yellow", "Green", "Blue", "Gray"]
+pub const INK_RGB: [u32; 5] = [0xFFFFFF, 0xFFE14A, 0x7DF09A, 0x8CC8FF, 0xC9CACE]
+priv const INK_HEX: [str; 5] = ["#FFFFFF", "#FFE14A", "#7DF09A", "#8CC8FF", "#C9CACE"]
+
+/// Brings the player in line with the viewer's settings, now and for what plays next.
+pub fn Player.dress(mut p: Player, c: bloodlive.store.Config) needs { bloodlive.native.Sys } {
+    if p.h == 0 || p.role == .Recorder { return }
+    p.set("hwdec", if c.software { "no" } else { "auto-copy-safe" })
+    // Evens out quiet and loud programmes over about a second, never boosting more than six times.
+    p.set("af", if c.level { "lavfi=[dynaudnorm=f=200:g=11:p=0.9:m=6:r=0.15]" } else { "" })
+    // zimg's spline is sharper and smoother than the quick scaler, and costs a millisecond.
+    p.set("sws-allow-zimg", if c.smooth { "yes" } else { "no" })
+    p.set("sws-fast", if c.smooth { "no" } else { "yes" })
+    p.set("sub-scale", seconds(c.sub_size.to_i64() * 10))
+    p.set("sub-color", INK_HEX[std.num.min(c.sub_ink, 4)])
+    p.set("sub-pos", "${100 - std.num.min(c.sub_lift, 90)}")
+    p.set("sub-ass-override", "force")
+    p.set("sub-border-style", if c.sub_plate { "background-box" } else { "outline-and-shadow" })
+    p.set("sub-back-color", if c.sub_plate { "#B0000000" } else { "#00000000" })
+    p.sharpen = c.sharpen
+    p.hone()
+}
+
+/// Sharpens pictures smaller than full HD. Larger ones do not need it, and it would cost too much.
+priv fn Player.hone(mut p: Player) needs { bloodlive.native.Sys } {
+    let want = if p.sharpen == 0 || p.video_h == 0 || p.video_h >= 1080 { "" }
+        else if p.sharpen == 1 { "lavfi=[unsharp=5:5:0.6:3:3:0.0]" } else { "lavfi=[unsharp=5:5:1.2:3:3:0.0]" }
+    if want == p.sharp { return }
+    p.set("vf", want)
+    p.sharp = want
 }
 
 pub fn Player.pause(mut p: Player, on: bool) needs { bloodlive.native.Sys } {
@@ -193,9 +330,18 @@ pub fn Player.poll(mut p: Player) -> bool needs { bloodlive.native.Sys } {
                 // 2 is a stop or a channel change, and says nothing about the new stream.
                 let end = bloodlive.native.peek(bloodlive.native.get(head, 16), 8)
                 let reason = bloodlive.native.get32(end, 0)
-                if reason == 4 || reason == 0 {
+                if reason == 0 && !p.item.live && p.phase == .Playing {
+                    p.phase = .Ended
+                    changed = true
+                } else if reason == 0 && p.item.live && p.role != .Recorder && p.phase == .Playing && p.again < 4 {
+                    // Providers cut live streams now and then; asking again brings most back.
+                    let n = p.again + 1
+                    p.load()
+                    p.again = n
+                    changed = true
+                } else if reason == 4 || reason == 0 {
                     p.phase = .Failed
-                    p.why = if reason == 0 { "The stream ended." } else { "This channel is not answering. It may be offline or blocked in your region." }
+                    p.why = if reason == 0 { "The stream ended." } else if p.item.live { "This channel is not answering. It may be offline or blocked in your region." } else { "This could not be opened. The provider may not have it any more." }
                     changed = true
                 }
             }
@@ -215,6 +361,11 @@ pub fn Player.measure(mut p: Player) needs { bloodlive.native.Sys } {
     p.fps = p.number("container-fps")
     p.buffered = p.number("demuxer-cache-duration")
     p.codec = p.text("video-format")
+    p.sound = p.text("audio-codec-name")
+    p.decoder = p.text("hwdec-current")
+    p.drops = p.number("frame-drop-count") + p.number("decoder-frame-drop-count")
+    p.hone()
+    p.look()
     let n = std.num.min(p.number("track-list/count").to_u64(), 32)
     p.tracks.clear()
     for i in 0..n {
@@ -228,9 +379,33 @@ pub fn Player.measure(mut p: Player) needs { bloodlive.native.Sys } {
     }
 }
 
+priv fn num(x: std.json.Value, key: str) -> f64 {
+    let .Some(f) = x.get_view(key) else { return 0.0 }
+    if f.as_f64() is .Some(n) { n } else { (f.as_i64() ?? 0).to_f64() }
+}
+
+/// Reads where playback is and how far back and ahead it can go.
+pub fn Player.look(mut p: Player) needs { bloodlive.native.Sys } {
+    p.reach.pos = p.number("time-pos")
+    p.reach.length = p.number("duration")
+    if (try std.json.Value.parse(p.text("demuxer-cache-state"))) is .Ok(v) {
+        p.rate = num(v, "raw-input-rate")
+        p.kept = num(v, "file-cache-bytes").to_u64()
+        if v.get_view("seekable-ranges") is .Some(list) {
+            for i in 0..list.len() {
+                let .Some(one) = list.at_view(i) else { break }
+                let a = num(one, "start")
+                let b = num(one, "end")
+                if p.reach.pos >= a - 2.0 && p.reach.pos <= b + 2.0 { p.reach.from = a; p.reach.to = b }
+            }
+        }
+    }
+    if !p.item.live && p.reach.length > 0.0 { p.reach.from = 0.0; p.reach.to = p.reach.length }
+}
+
 /// Draws the newest frame at `w` by `h` pixels if there is one. True when `pixels()` changed.
 pub fn Player.draw(mut p: Player, w: u64, h: u64) -> bool needs { bloodlive.native.Sys } {
-    if p.h == 0 { return false }
+    if p.h == 0 || p.ctx == 0 { return false }
     if w < 2 || h < 2 { return false }
     let fresh = (bloodlive.native.Sys.u1(p.api.rc_update, p.ctx) & 1) == 1
     let resized = w != p.w || h != p.h_px
@@ -256,7 +431,7 @@ pub fn Player.pixels(p: Player) -> [u8] { p.px.view_of()[p.off..(p.off + p.w * p
 
 pub fn Player.close(mut p: Player) needs { bloodlive.native.Sys } {
     if p.h == 0 { return }
-    bloodlive.native.Sys.v1(p.api.rc_free, p.ctx)
+    if p.ctx != 0 { bloodlive.native.Sys.v1(p.api.rc_free, p.ctx) }
     bloodlive.native.Sys.v1(p.api.destroy, p.h)
     p.h = 0
 }

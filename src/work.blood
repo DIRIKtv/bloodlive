@@ -7,9 +7,41 @@ pub enum Job {
     Library { source: bloodlive.store.Source, fresh: bool }
     Guide { source: u64, url: str, keys: Vec<bloodlive.epg.Key>, now: i64, days: u64, fresh: bool }
     Pick
+    /// What the provider says about a login: days left, streams in use.
+    Account { source: bloodlive.store.Source }
+    Titles { source: bloodlive.store.Source, series: bool, fresh: bool }
+    Detail { source: bloodlive.store.Source, series: bool, id: str }
+    /// Asks for a folder; `use_for` comes back with the answer.
+    Folder { title: str, use_for: str }
+    Backup { b: bloodlive.store.Backup }
+    Restore
+    /// Writes the shared copy in `dir`, or reads one another computer wrote after `since`.
+    SyncOut { dir: str, b: bloodlive.store.Backup }
+    SyncIn { dir: str, since: i64 }
+    Look { url: str }
+    Install { release: bloodlive.update.Release }
+    Startup { on: bool }
+    Reveal { what: str }
+    /// Lists the recordings in `dir`.
+    Shelf { dir: str }
+    Erase { path: str, dir: str }
 }
 
+/// A recording on disk.
+pub struct Tape { pub path: str, pub name: str, pub bytes: u64, pub at: i64 }
+
 pub enum Done {
+    Account { source: u64, status: Option<bloodlive.xtream.Status> }
+    Titles { source: u64, series: bool, shelf: bloodlive.vod.Shelf, why: str }
+    Detail { id: str, detail: Option<bloodlive.vod.Detail> }
+    Folder { path: str, use_for: str }
+    Restored { b: Option<bloodlive.store.Backup>, shared: bool }
+    /// Something to tell the viewer.
+    Note { text: str }
+    Newest { release: Option<bloodlive.update.Release>, why: str }
+    /// `why` is empty when the new version is in place.
+    Installed { why: str }
+    Shelf { tapes: Vec<Tape>, free: u64 }
     /// `note` says why an old copy is showing, when it is.
     Library { source: u64, lib: bloodlive.m3u.Library, note: str }
     Failed { source: u64, why: str }
@@ -27,6 +59,10 @@ const GUIDE_AGE: i64 = 21600
 /// Logos are drawn at most this large, in points; twice that in pixels stays sharp.
 pub const LOGO_W: u64 = 160
 pub const LOGO_H: u64 = 96
+/// Posters come with this in front of their address, and are drawn larger.
+pub const POSTER: str = "poster|"
+pub const POSTER_W: u64 = 260
+pub const POSTER_H: u64 = 390
 
 priv fn now_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
 
@@ -65,7 +101,7 @@ priv fn refresh(url: str, path: str, limit: u64, max_age: i64, fresh: bool) -> s
     }
 }
 
-priv fn library(d: str, s: bloodlive.store.Source, fresh: bool) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+pub fn library(d: str, s: bloodlive.store.Source, fresh: bool) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if s.kind == "file" {
         let lib = bloodlive.m3u.parse(read_text(s.url))
         if lib.channels.is_empty() { return .Failed { source: s.id, why: "No channels were found in that file." } }
@@ -130,16 +166,16 @@ pub fn read_guide(path: str, keys: Vec<bloodlive.epg.Key>, now: i64, days: u64) 
     r.finish()
 }
 
-/// Shrinks to fit `LOGO_W` by `LOGO_H`, keeping the shape. Small logos stay as they are.
-priv fn decode_logo(bytes: [u8]) -> image.Image fails { image.Error } {
+/// Shrinks to fit `mw` by `mh`, keeping the shape. Small pictures stay as they are.
+priv fn decode_logo(bytes: [u8], mw: u64, mh: u64) -> image.Image fails { image.Error } {
     let src = image.decode(bytes, image.Caps { max_pixels: 16_000_000 })?
     let w = src.w.to_u64()
     let h = src.h.to_u64()
     if w == 0 || h == 0 { fail image.Error.Unsupported }
-    if w <= LOGO_W && h <= LOGO_H { return src }
-    let wide = w * LOGO_H > h * LOGO_W
-    let tw = if wide { LOGO_W } else { std.num.max(w * LOGO_H / h, 1) }
-    let th = if wide { std.num.max(h * LOGO_W / w, 1) } else { LOGO_H }
+    if w <= mw && h <= mh { return src }
+    let wide = w * mh > h * mw
+    let tw = if wide { mw } else { std.num.max(w * mh / h, 1) }
+    let th = if wide { std.num.max(h * mw / w, 1) } else { mh }
     image.resample(src, tw.to_u32(), th.to_u32(), .Lanczos)?
 }
 
@@ -158,7 +194,9 @@ pub fn is_dark(rgba: Vec<u8>) -> bool {
     seen > 0 && seen * 100 < rgba.len() / 4 * 97 && dim * 100 > seen * 60
 }
 
-priv fn logo(d: str, url: str) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+priv fn logo(d: str, name: str) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let poster = name.starts_with(POSTER)
+    let url = if poster { name[POSTER.len()..name.len()].clone() } else { name.clone() }
     let path = std.path.join(std.path.join(d, "logos"), "${bloodlive.text.hash(url)}")
     // A logo that failed leaves an empty file, so it is not asked for again until it ages out.
     let old = age(path)
@@ -167,19 +205,89 @@ priv fn logo(d: str, url: str) -> Done needs { std.sys.Process, std.sys.Fs, std.
         if (try bloodlive.net.fetch(url, path, 4 * MB, 20)).is_err() { let _ = try std.sys.Fs.write(path, []) }
     }
     let none: Vec<u8> = []
-    let .Ok(raw) = try std.sys.Fs.read(path) else { return .Logo { url: url.clone(), rgba: none, w: 0, h: 0, dark: false } }
-    match try decode_logo(raw.view_of()) {
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return .Logo { url: name.clone(), rgba: none, w: 0, h: 0, dark: false } }
+    match try decode_logo(raw.view_of(), if poster { POSTER_W } else { LOGO_W }, if poster { POSTER_H } else { LOGO_H }) {
         .Ok(got) => {
             let image.Image { w, h, pixels } = move got
-            let dark = is_dark(pixels)
-            .Logo { url: url.clone(), dark, rgba: pixels, w: w.to_u64(), h: h.to_u64() }
+            let dark = !poster && is_dark(pixels)
+            .Logo { url: name.clone(), dark, rgba: pixels, w: w.to_u64(), h: h.to_u64() }
         }
-        .Err(_) => .Logo { url: url.clone(), rgba: none, w: 0, h: 0, dark: false }
+        .Err(_) => .Logo { url: name.clone(), rgba: none, w: 0, h: 0, dark: false }
     }
 }
 
+pub fn account_of(s: bloodlive.store.Source) -> bloodlive.xtream.Account { bloodlive.xtream.Account { server: s.url.clone(), user: s.user.clone(), pass: s.pass.clone() } }
+
+/// A small answer that is only good now: fetched to its own file, read and removed.
+priv fn ask_now(cache: str, url: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let path = std.path.join(cache, "answer-${std.time.wall_ns()}")
+    if (try bloodlive.net.fetch(url, path, 16 * MB, 30)).is_err() { return "" }
+    let text = read_text(path)
+    let _ = try std.sys.Fs.remove(path)
+    text
+}
+
+priv fn titles(cache: str, s: bloodlive.store.Source, series: bool, fresh: bool) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let a = account_of(s)
+    let what = if series { "series" } else { "films" }
+    let list = std.path.join(cache, "$what-${bloodlive.text.hash("${s.url}|${s.user}|${s.pass}")}")
+    let cats = "$list-categories"
+    let _ = refresh(bloodlive.xtream.action_url(a, if series { "get_series_categories" } else { "get_vod_categories" }), cats, 32 * MB, LIST_AGE, fresh)
+    let why = refresh(bloodlive.xtream.action_url(a, if series { "get_series" } else { "get_vod_streams" }), list, 512 * MB, LIST_AGE, fresh)
+    match move bloodlive.vod.parse(read_text(cats), read_text(list), series) {
+        .Some(shelf) => .Titles { source: s.id, series, shelf, why: if shelf.titles.is_empty() { "This provider lists no $what." } else { "" } }
+        .None => {
+            let _ = try std.sys.Fs.remove(list)
+            .Titles { source: s.id, series, shelf: bloodlive.vod.Shelf {}, why: if why.is_empty() { "This provider did not send a list." } else { why } }
+        }
+    }
+}
+
+/// The recordings in `dir`, newest first, and the room left there.
+pub fn tapes(dir: str) -> Vec<Tape> needs { std.sys.Fs } {
+    let out: Vec<Tape> = []
+    let .Ok(list) = try std.sys.Fs.list(dir) else { return out }
+    for e in list {
+        if !e.name.ends_with(".ts") { continue }
+        let path = std.path.join(dir, e.name)
+        let .Ok(st) = try std.sys.Fs.stat(path) else { continue }
+        out.push(Tape { name: e.name[0..e.name.len() - 3].clone(), path, bytes: st.len, at: st.modified.ns / 1_000_000_000 })
+    }
+    out.sort_by { a, b => if a.at > b.at { Ordering.Less } else if a.at < b.at { Ordering.Greater } else { Ordering.Equal } }
+    out
+}
+
+priv fn shelf(dir: str) -> Done needs { std.sys.Fs, std.sys.Process, bloodlive.native.Sys } { .Shelf { tapes: tapes(dir), free: bloodlive.native.free_space(dir) } }
+
+/// Downloads `r`, checks it against its published checksum, and puts it in place of this copy. Says
+/// what went wrong, or nothing.
+priv fn install(cache: str, r: bloodlive.update.Release, windows: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, bloodlive.native.Sys } {
+    let exe = bloodlive.native.exe_path()
+    if exe.is_empty() { return "This copy of BloodLive could not be found on disk." }
+    let sum = bloodlive.update.sum_of(ask_now(cache, r.sums), r.file)
+    if sum.is_empty() { return "The checksums for this version could not be read." }
+    let pack = std.path.join(cache, "update-${std.time.wall_ns()}")
+    if (try bloodlive.net.fetch(r.url, pack, 512 * MB, 1200)) is .Err(e) { return e.why }
+    let good = if (try std.sys.Fs.read(pack)) is .Ok(raw) { bloodlive.update.digest(raw.view_of()) == sum } else { false }
+    if !good {
+        let _ = try std.sys.Fs.remove(pack)
+        return "The download did not match its checksum, so it was not used."
+    }
+    let why = bloodlive.update.unpack(pack, exe, windows)
+    let _ = try std.sys.Fs.remove(pack)
+    why
+}
+
+/// What the shared folder holds, when another computer wrote it after `since`.
+pub fn sync_in(dir: str, since: i64) -> Option<bloodlive.store.Backup> needs { std.sys.Fs } {
+    let .Some(b) = bloodlive.store.read_backup(std.path.join(dir, bloodlive.store.SYNC_FILE)) else { return .None }
+    if b.made > since { .Some(b) } else { .None }
+}
+
+pub fn sync_out(dir: str, b: bloodlive.store.Backup) -> bool needs { std.sys.Fs } { bloodlive.store.write_backup(std.path.join(dir, bloodlive.store.SYNC_FILE), b) }
+
 /// Runs jobs until the channel closes.
-pub fn run(cache: str, jobs: std.sync.Channel<Job>, out: std.sync.Sink<Done>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, bloodlive.native.Sys } {
+pub fn run(cache: str, at: bloodlive.native.Places, jobs: std.sync.Channel<Job>, out: std.sync.Sink<Done>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, bloodlive.native.Sys } {
     while true {
         let .Ok(job) = try jobs.recv() else { return }
         let done: Done = match job {
@@ -191,7 +299,48 @@ pub fn run(cache: str, jobs: std.sync.Channel<Job>, out: std.sync.Sink<Done>) ne
                 let failed = guide.is_empty() && !why.is_empty()
                 .Guide { source, guide, failed }
             }
-            .Pick => .Picked { path: bloodlive.native.pick_playlist() }
+            .Pick => .Picked { path: bloodlive.native.pick(bloodlive.native.PLAYLIST) }
+            .Account { source } => .Account { source: source.id, status: bloodlive.xtream.status(ask_now(cache, bloodlive.xtream.account_url(account_of(source)))) }
+            .Titles { source, series, fresh } => titles(cache, source, series, fresh)
+            .Detail { source, series, id } => {
+                let what = if series { "get_series_info&series_id=" } else { "get_vod_info&vod_id=" }
+                .Detail { detail: bloodlive.vod.detail(id, ask_now(cache, "${bloodlive.xtream.action_url(account_of(source), what)}$id")), id }
+            }
+            .Folder { title, use_for } => .Folder { path: bloodlive.native.pick_folder(title), use_for }
+            .Backup { b } => {
+                let path = bloodlive.native.pick(bloodlive.native.BACKUP_OUT)
+                if path.is_empty() { continue }
+                .Note { text: if bloodlive.store.write_backup(path, b) { "Backup saved." } else { "The backup could not be saved there." } }
+            }
+            .Restore => {
+                let path = bloodlive.native.pick(bloodlive.native.BACKUP_IN)
+                if path.is_empty() { continue }
+                .Restored { b: bloodlive.store.read_backup(path), shared: false }
+            }
+            .SyncOut { dir, b } => {
+                if sync_out(dir, b) { continue }
+                .Note { text: "The shared folder could not be written." }
+            }
+            .SyncIn { dir, since } => {
+                let got = sync_in(dir, since)
+                if got.is_none() { continue }
+                .Restored { b: got, shared: true }
+            }
+            .Look { url } => {
+                let text = ask_now(cache, if url.is_empty() { bloodlive.update.RELEASES } else { url })
+                .Newest { release: bloodlive.update.parse(text), why: if text.is_empty() { "The releases page did not answer." } else { "" } }
+            }
+            .Install { release } => .Installed { why: install(cache, release, at.windows) }
+            .Startup { on } => {
+                if bloodlive.native.start_with_computer(on, bloodlive.native.exe_path(), at) { continue }
+                .Note { text: "Your system did not allow that change." }
+            }
+            .Reveal { what } => { bloodlive.native.reveal(what); continue }
+            .Shelf { dir } => shelf(dir)
+            .Erase { path, dir } => {
+                if (try std.sys.Fs.remove(path)).is_err() { let _ = out.send(.Note { text: "That recording could not be deleted. It may still be in use." }) }
+                shelf(dir)
+            }
         }
         let _ = out.send(move done)
     }

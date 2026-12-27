@@ -14,6 +14,62 @@ priv fn waiting(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, what: str) {
 priv const HERO_H: f32 = 236.0
 priv const HERO_LOGO: f32 = 330.0
 
+/// Something worth knowing before going on, with one thing to do about it.
+priv fn notice(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, icon: bloodlive.icon.Icon, words: str, w: f32, end: |mut ui.View<bloodlive.Msg>| -> ()) {
+    v.row(key, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(58.0), gap: 12.0, align: .Center, style: v.style(card(sk, false)), pad: ui.Insets { left: 20.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        bloodlive.icon.show(mut v, "i", icon, 18.0, bloodlive.theme.ink(sk.soft))
+        bloodlive.theme.line(mut v, "t", words, 14.5, bloodlive.theme.MEDIUM, sk.text, w - 340.0)
+        v.space()
+        end(mut v)
+    }
+}
+
+priv fn notices(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    if s.cfg.remind { if s.days_left() is .Some(d) { if d <= 14 {
+        let words = if d < 0 { "Your subscription has ended." } else if d == 0 { "Your subscription ends today." } else if d == 1 { "Your subscription ends tomorrow." } else { "Your subscription ends in $d days." }
+        notice(sk, mut v, "ends", .Clock, words, w) { mut v => link(sk, mut v, "a", "Details", "Show the account", .Go(.Health)) }
+    } } }
+    if s.newest is .Some(r) {
+        notice(sk, mut v, "newer", .Down, if s.updating == 3 { "BloodLive ${r.version} is in place." } else { "BloodLive ${r.version} is out." }, w) { mut v =>
+            link(sk, mut v, "w", "What's new", "Show what changed", .Notes)
+            update_button(s, mut v)
+        }
+    }
+}
+
+/// Films and episodes left halfway.
+priv fn going_on(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    let n: u64 = if w > 1000.0 { 4 } else { 3 }
+    let list = s.unfinished(n)
+    if list.is_empty() { return }
+    title_row(sk, mut v, "gt", "Continue watching", w, .None)
+    let cw = std.f32.floor((w - GAP * (n - 1).to_f32()) / n.to_f32())
+    v.row("going", ui.Box { h: .Hug, gap: GAP }) { mut v =>
+        for i in 0..list.len() {
+            let x = s.seen.list[list[i]]
+            let over = v.hover_within(v.scope_id().index(i))
+            let base = card(sk, over)
+            let st = v.style(arrive(ui.Style { hover_bg: base.bg, pressed_bg: .Some(bloodlive.theme.ink(sk.raised)), ..base }, bloodlive.fx.rise(s.age(), i + 2)))
+            v.row_ix(i, ui.Box { w: bloodlive.theme.fixed(cw), h: bloodlive.theme.fixed(112.0), gap: 14.0, align: .Center, style: st, pad: ui.Insets.all(8.0) }) { mut v =>
+                v.on_click(.Continue(list[i]))
+                v.describe_click_label("Go on with ${x.title}")
+                poster(s, mut v, "p", x.art, x.title, 64.0, 96.0)
+                v.col("t", ui.Box { w: bloodlive.theme.fixed(cw - 98.0), h: .Fill, justify: .Center, gap: 5.0 }) { mut v =>
+                    v.row("top", ui.Box { h: bloodlive.theme.fixed(24.0), align: .Center }) { mut v =>
+                        bloodlive.theme.line(mut v, "n", x.title, 15.0, bloodlive.theme.SEMIBOLD, sk.text, cw - 130.0)
+                        v.space()
+                        if over { icon_button(sk, mut v, "x", .Close, "Take ${x.title} off this list", 26.0, sk.soft, .Forget(list[i])) }
+                    }
+                    bloodlive.theme.line(mut v, "s", if x.sub.is_empty() { "${bloodlive.minutes_text(x.length - x.pos)} left" } else { x.sub.clone() }, 13.0, bloodlive.theme.REGULAR, sk.muted, cw - 104.0)
+                    progress(sk, mut v, "bar", cw - 106.0, x.pos.to_f32() / std.num.max(x.length, 1).to_f32())
+                }
+            }
+        }
+    }
+}
+
 priv fn hero(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
     let sk = s.skin()
     let age = s.age()
@@ -126,7 +182,9 @@ pub fn home(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let (cols, cw) = columns(w)
     v.scroll("home", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 14.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
         v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
+            notices(s, mut v, w)
             hero(s, mut v, w)
+            going_on(s, mut v, w)
             if s.recents.len() > 1 {
                 title_row(sk, mut v, "rt", "Recent", w, if s.recents.len() > cols { .Some(.Recents) } else { .None })
                 v.row("recents", ui.Box { h: .Hug, gap: GAP }) { mut v =>
@@ -165,9 +223,10 @@ pub fn grid_key(shelf: bloodlive.Shelf) -> str {
     match shelf { .All => "grid-all", .Favorites => "grid-fav", .Recents => "grid-rec", .Group(g) => "grid-$g" }
 }
 
-priv fn shelf_row(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, icon: Option<bloodlive.icon.Icon>, name: str, count: u64, shelf: bloodlive.Shelf, order: u64) {
+/// One line of a category list. `eye` is set while categories are being hidden and shown.
+pub fn side_row(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, icon: Option<bloodlive.icon.Icon>, name: str, count: u64, here: bool, eye: Option<bool>, move msg: bloodlive.Msg, order: u64) {
     let sk = s.skin()
-    let here = s.shelf == shelf
+    let off = eye == .Some(false)
     let base = ui.Style {
         radius: sk.r(12.0)
         bg: .Some(if here { bloodlive.theme.ink(sk.picked) } else { bloodlive.theme.tint(0xFFFFFF, 0.0) })
@@ -175,11 +234,12 @@ priv fn shelf_row(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, i
     }
     let st = v.style(arrive(base, if order < 30 { bloodlive.fx.rise(s.age() + 0.2, order) } else { 1.0 }))
     v.row(key, ui.Box { h: bloodlive.theme.fixed(38.0), gap: 9.0, align: .Center, style: st, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        v.on_click(.Pick(shelf))
-        v.describe_click_label(name)
+        v.on_click(move msg)
+        v.describe_click_label(if eye.is_some() { if off { "Show $name" } else { "Hide $name" } } else { name })
         if icon is .Some(i) { bloodlive.icon.show(mut v, "i", i, 15.0, bloodlive.theme.ink(if here { sk.on_picked } else { sk.muted })) }
-        let room = SIDE - 16.0 - 24.0 - 52.0 - if icon.is_some() { 24.0 } else { 0.0 }
-        bloodlive.theme.line(mut v, "t", name, 14.0, if here { bloodlive.theme.SEMIBOLD } else { bloodlive.theme.MEDIUM }, if here { sk.on_picked } else { sk.soft }, room)
+        if eye is .Some(on) { bloodlive.icon.show(mut v, "e", if on { .Eye } else { .EyeOff }, 16.0, bloodlive.theme.ink(if on { sk.text } else { sk.hint })) }
+        let room = SIDE - 16.0 - 24.0 - 52.0 - if icon.is_some() || eye.is_some() { 24.0 } else { 0.0 }
+        bloodlive.theme.line(mut v, "t", name, 14.0, if here { bloodlive.theme.SEMIBOLD } else { bloodlive.theme.MEDIUM }, if here { sk.on_picked } else if off { sk.hint } else { sk.soft }, room)
         v.space()
         bloodlive.theme.say(mut v, "n", bloodlive.text.grouped(count), 12.0, bloodlive.theme.MEDIUM, if here { sk.on_picked_soft } else { sk.muted })
     }
@@ -199,11 +259,20 @@ pub fn live(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     if s.lib.channels.is_empty() { home(s, mut v, vp); return }
     v.row("live", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("side", ui.Box { w: bloodlive.theme.fixed(SIDE), h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 20.0 } }) { mut v => v.scroll("shelves", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(card(sk, false)), pad: ui.Insets.all(8.0) }) { mut v =>
-            shelf_row(s, mut v, "all", .Some(.Tv), "All channels", s.lib.channels.len(), .All, 0)
-            shelf_row(s, mut v, "fav", .Some(.Heart), "Favorites", s.favorites.len(), .Favorites, 1)
-            shelf_row(s, mut v, "rec", .Some(.Clock), "Recent", s.recents.len(), .Recents, 2)
-            gap(mut v, "g", 10.0)
-            for g in 0..s.lib.groups.len() { shelf_row(s, mut v, "g$g", .None, s.lib.groups[g].name, s.lib.groups[g].count, .Group(g), g + 3) }
+            let left = s.lib.channels.len()
+            for g in 0..s.lib.groups.len() { if s.hid[g] { left -= s.lib.groups[g].count } }
+            if !s.editing {
+                side_row(s, mut v, "all", .Some(.Tv), "All channels", left, s.shelf == .All, .None, .Pick(.All), 0)
+                side_row(s, mut v, "fav", .Some(.Heart), "Favorites", s.favorites.len(), s.shelf == .Favorites, .None, .Pick(.Favorites), 1)
+                side_row(s, mut v, "rec", .Some(.Clock), "Recent", s.recents.len(), s.shelf == .Recents, .None, .Pick(.Recents), 2)
+                gap(mut v, "g", 6.0)
+            }
+            edit_row(s, mut v, 0)
+            for g in 0..s.lib.groups.len() {
+                let x = s.lib.groups[g]
+                if s.editing { side_row(s, mut v, "g$g", .None, x.name, x.count, false, .Some(!s.hid[g]), .HideCat { kind: 0, g }, 99) }
+                else if !s.hid[g] { side_row(s, mut v, "g$g", .None, x.name, x.count, s.shelf == .Group(g), .None, .Pick(.Group(g)), g + 3) }
+            }
         } }
         let gw = grid_width(vp.w)
         let (cols, cw) = columns(gw)
@@ -214,7 +283,8 @@ pub fn live(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
             }
             if s.shown.is_empty() {
                 if s.shelf == .Favorites { empty(sk, mut v, .Heart, "No favorites yet", "Press the heart on a channel to keep it here.") }
-                else { empty(sk, mut v, .Clock, "Nothing watched yet", "Channels you watch show up here.") }
+                else if s.shelf == .Recents { empty(sk, mut v, .Clock, "Nothing watched yet", "Channels you watch show up here.") }
+                else { empty(sk, mut v, .EyeOff, "Every category is hidden", "Press Edit beside the categories to bring some back.") }
                 return
             }
             let rows = (s.shown.len() + cols - 1) / cols
@@ -275,6 +345,10 @@ priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32,
                 let bw = (b - a).to_f32() * k
                 pen = b
                 let on = p.start <= s.now && p.stop > s.now
+                let kept = c.days > 0 && p.stop <= s.now && p.start > s.now - c.days.to_i64() * 86400
+                let gone = p.stop <= s.now && !kept
+                let booked = s.booked(ix, i).is_some()
+                let mark_w: f32 = if (booked || kept) && bw > 84.0 { 22.0 } else { 0.0 }
                 let box = v.style(ui.Style {
                     radius: sk.r(12.0), clip_children: true
                     bg: .Some(bloodlive.theme.ink(if on { sk.now } else { sk.card }))
@@ -282,12 +356,15 @@ priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32,
                 })
                 v.col("p$i", ui.Box { w: bloodlive.theme.fixed(bw), h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: 4.0, bottom: 8.0 } }) { mut v =>
                     if bw < 12.0 { return }
-                    v.col("b", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 1.0, style: box, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                        v.on_click(.Play(ix))
-                        v.describe_click_label("${p.title}, ${s.clock(p.start)}, ${c.name}")
+                    v.row("b", ui.Box { w: .Fill, h: .Fill, align: .Center, style: box, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.on_click(.Open(.Show { ix, at: i }))
+                        v.describe_click_label("${p.title}, ${s.clock(p.start)}, ${c.name}${if booked { ", will be recorded" } else if kept { ", can be watched" } else { "" }}")
                         if bw > 54.0 {
-                            bloodlive.theme.line(mut v, "t", p.title, 13.5, bloodlive.theme.SEMIBOLD, if on { 0xFFFFFF } else { sk.soft }, bw - 32.0)
-                            if bw > 104.0 { bloodlive.theme.line(mut v, "h", "${s.clock(p.start)} to ${s.clock(p.stop)}", 12.0, bloodlive.theme.REGULAR, if on { sk.soft } else { sk.muted }, bw - 32.0) }
+                            v.col("w", ui.Box { w: bloodlive.theme.fixed(bw - 30.0 - mark_w), h: .Hug, gap: 1.0 }) { mut v =>
+                                bloodlive.theme.line(mut v, "t", p.title, 13.5, bloodlive.theme.SEMIBOLD, if on { 0xFFFFFF } else if gone { sk.hint } else { sk.soft }, bw - 32.0 - mark_w)
+                                if bw > 104.0 { bloodlive.theme.line(mut v, "h", "${s.clock(p.start)} to ${s.clock(p.stop)}", 12.0, bloodlive.theme.REGULAR, if on { sk.soft } else if gone { sk.hint } else { sk.muted }, bw - 32.0 - mark_w) }
+                            }
+                            if mark_w > 0.0 { v.space(); bloodlive.icon.show(mut v, "m", if booked { .Rec } else { .Back }, 14.0, bloodlive.theme.ink(if booked { sk.live } else { sk.muted })) }
                         }
                     }
                 }
@@ -311,6 +388,15 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
         v.row("bar", ui.Box { h: bloodlive.theme.fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
             bloodlive.fx.split(mut v, "t", sk.cap("Guide"), 32.0, bloodlive.theme.SEMIBOLD, sk.text, s.age())
             v.space()
+            // The day shown is the one an hour in, so midnight at the left edge does not count.
+            let today = (s.now + s.zone) / 86400
+            let there = (s.guide_from + 3600 + s.zone) / 86400
+            let first: i64 = if s.archive() > 0 { -1 } else { 0 }
+            let names: Vec<str> = []
+            for d in first..s.cfg.guide_days.to_i64() + 1 { let n = s.day(s.now + d * 86400); names.push(if d > 1 { n[0..3].clone() } else { n }) }
+            let picked = there - today - first
+            choices(sk, mut v, "days", names, [], if picked < 0 { 99 } else { picked.to_u64() }, "day-pill") { i => .Shift((i.to_i64() + first - (there - today)) * 86400) }
+            v.rect("gd", ui.Box { w: bloodlive.theme.fixed(6.0), h: bloodlive.theme.fixed(1.0) })
             icon_button(sk, mut v, "l", .Left, "Earlier", 38.0, sk.soft, .Shift(-5400))
             button(sk, mut v, "now", .Some(.Clock), "Now", .Quiet, .Go(.Guide))
             icon_button(sk, mut v, "r", .Right, "Later", 38.0, sk.soft, .Shift(5400))
@@ -347,6 +433,23 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
 
 // --- Search ---
 
+/// The two lines of a search result.
+priv fn hit_words(s: bloodlive.State, h: bloodlive.Hit) -> (str, str) {
+    match h {
+        .Channel(ix) => {
+            let c = s.lib.channels[ix]
+            (c.name.clone(), if s.playing_now(ix) is .Some(p) { p.title.clone() } else { s.lib.groups[c.group].name.clone() })
+        }
+        .Show { ix, at } => {
+            let .Some(p) = s.show_at(ix, at) else { return ("", "") }
+            let when = if p.start <= s.now && p.stop > s.now { "On now" } else { "${s.day(p.start)} ${s.clock(p.start)}" }
+            (p.title.clone(), "$when, ${s.lib.channels[ix].name}${if p.stop <= s.now { ", from the archive" } else { "" }}")
+        }
+        .Film(i) => { let t = s.films.titles[i]; (t.name.clone(), if t.tag.is_empty() { "Film" } else { "Film, ${t.tag}" }) }
+        .Series(i) => (s.shows.titles[i].name.clone(), "Series")
+    }
+}
+
 pub fn find(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let sk = s.skin()
     let scrim = v.style(ui.Style { overlay: true, bg: .Some(bloodlive.theme.tint(0x000000, 0.78)), fade_enter: true, fade_exit: true })
@@ -367,29 +470,43 @@ pub fn find(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                 v.field("q", "Search ${bloodlive.text.grouped(s.lib.channels.len())} channels", s.query, ui.FieldSpec { h: bloodlive.theme.fixed(40.0), style: fs }) { move x => .Query(x) }
             }
             v.rect("rule", ui.Box { h: bloodlive.theme.fixed(1.0), style: v.style(ui.Style { bg: .Some(bloodlive.theme.ink(sk.line)) }) })
-            let list_h = std.num.min(vp.h * 0.58, 58.0 * 8.0)
+            v.row("what", ui.Box { h: bloodlive.theme.fixed(56.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                let kinds: Vec<str> = ["All", "Channels", "Guide"]
+                if s.is_xtream() { kinds.push("Films and series") }
+                choices(sk, mut v, "k", kinds, [], s.filter, "find-pill") { i => .Filter(i) }
+            }
+            let list_h = std.num.min(vp.h * 0.54, 58.0 * 8.0)
             if s.hits.is_empty() {
-                v.col("none", ui.Box { h: bloodlive.theme.fixed(110.0), align: .Center, justify: .Center }) { mut v =>
-                    bloodlive.theme.say(mut v, "t", if s.query.trim().is_empty() { "Type a channel name." } else { "No channel matches that." }, 14.5, bloodlive.theme.REGULAR, sk.muted)
+                v.col("none", ui.Box { h: bloodlive.theme.fixed(96.0), align: .Center, justify: .Center }) { mut v =>
+                    let late = s.is_xtream() && (s.vod_at[0] == 1 || s.vod_at[1] == 1) && (s.filter == 0 || s.filter == 3)
+                    let words = if s.query.trim().is_empty() { "Type a channel, a programme or a title." } else if late { "Still loading films and series." } else if s.guide_loading && s.filter != 1 { "Still loading the guide." } else { "Nothing matches that." }
+                    bloodlive.theme.say(mut v, "t", words, 14.5, bloodlive.theme.REGULAR, sk.muted)
                 }
                 return
             }
             let hug = 58.0 * s.hits.len().to_f32() + 16.0
             v.scroll("hits", ui.Box { h: bloodlive.theme.fixed(std.num.min(list_h, hug)), pad: ui.Insets.all(8.0) }) { mut v =>
                 for i in 0..s.hits.len() {
-                    let ix = s.hits[i]
-                    let c = s.lib.channels[ix]
+                    let hit = s.hits[i]
+                    let (name, sub) = hit_words(s, hit)
                     let here = i == s.cursor
                     let row = v.style(ui.Style { radius: sk.r(13.0), bg: .Some(if here { bloodlive.theme.ink(sk.raised) } else { bloodlive.theme.tint(0xFFFFFF, 0.0) }), hover_bg: .Some(if here { bloodlive.theme.ink(sk.raised_over) } else { bloodlive.theme.tint(0xFFFFFF, 0.05) }) })
                     v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(58.0), gap: 14.0, align: .Center, style: row, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                        v.on_click(.Play(ix))
-                        v.describe_click_label("Watch ${c.name}")
-                        logo(s, mut v, "l", ix, 60.0, 40.0, bloodlive.theme.ink(sk.well))
-                        v.col("t", ui.Box { h: .Hug }) { mut v =>
-                            bloodlive.theme.line(mut v, "n", c.name, 15.0, bloodlive.theme.SEMIBOLD, sk.text, w - 130.0)
-                            let sub = if s.playing_now(ix) is .Some(p) { p.title.clone() } else { s.lib.groups[c.group].name.clone() }
+                        v.on_click(s.hit_msg(hit))
+                        v.describe_click_label("$name, $sub")
+                        match hit {
+                            .Channel(ix) => logo(s, mut v, "l", ix, 60.0, 40.0, bloodlive.theme.ink(sk.well))
+                            .Show { ix, at: _ } => logo(s, mut v, "l", ix, 60.0, 40.0, bloodlive.theme.ink(sk.well))
+                            .Film(k) => poster(s, mut v, "l", s.films.titles[k].art, name, 60.0, 44.0)
+                            .Series(k) => poster(s, mut v, "l", s.shows.titles[k].art, name, 60.0, 44.0)
+                        }
+                        v.col("t", ui.Box { w: bloodlive.theme.fixed(w - 130.0), h: .Hug }) { mut v =>
+                            bloodlive.theme.line(mut v, "n", name, 15.0, bloodlive.theme.SEMIBOLD, sk.text, w - 130.0)
                             bloodlive.theme.line(mut v, "s", sub, 12.5, bloodlive.theme.REGULAR, if here { sk.soft } else { sk.muted }, w - 130.0)
                         }
+                        v.space()
+                        let icon: bloodlive.icon.Icon = match hit { .Channel(_) => .Tv, .Show { ix: _, at: _ } => .Guide, _ => .Film }
+                        bloodlive.icon.show(mut v, "i", icon, 15.0, bloodlive.theme.ink(sk.hint))
                     }
                 }
             }

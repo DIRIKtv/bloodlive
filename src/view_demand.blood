@@ -1,0 +1,329 @@
+/// Films and series, detail sheets, and questions.
+namespace bloodlive.view
+
+/// A poster, or the title's initials where there is none.
+pub fn poster(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, art: str, name: str, w: f32, h: f32) {
+    let sk = s.skin()
+    let st = v.style(ui.Style { radius: sk.r(12.0), clip_children: true, bg: .Some(bloodlive.theme.ink(sk.well)) })
+    v.row(key, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(h), align: .Center, justify: .Center, style: st }) { mut v =>
+        if s.logos.get_view("${bloodlive.work.POSTER}$art") is .Some(got) {
+            if got.ready && !got.image.is_none() && got.w > 0.0 && got.h > 0.0 {
+                // Fills the plate when it has a poster's shape; wide art is shown whole.
+                let fill = std.num.max(w / got.w, h / got.h)
+                let whole = std.num.min(w / got.w, h / got.h)
+                let k = if fill < whole * 1.35 { fill } else { whole }
+                v.image("p", ui.Size { w: got.w * k, h: got.h * k }, got.image)
+                return
+            }
+        }
+        bloodlive.theme.say(mut v, "n", bloodlive.text.initials(name), std.num.min(w, h) * 0.26, bloodlive.theme.BOLD, sk.hint)
+    }
+}
+
+/// How many posters fit across `w`, how wide each is, and how tall a row of them is.
+pub fn poster_columns(w: f32) -> (u64, f32, f32) {
+    let n = std.num.max(((w + GAP) / (150.0 + GAP)).to_u64(), 1)
+    let cw = std.f32.floor((w - GAP * (n - 1).to_f32()) / n.to_f32())
+    (n, cw, std.f32.floor(cw * 1.5) + 54.0 + GAP)
+}
+
+/// The key of the poster grid, so each category keeps its own scroll position.
+pub fn posters_key(s: bloodlive.State) -> str { "${if s.series { "s" } else { "f" }}${if s.cat is .Some(g) { "$g" } else { "all" }}" }
+
+/// How much of something was watched, 0 to 1, or below 0 when it was not started.
+priv fn watched(s: bloodlive.State, kind: str, id: str) -> f32 {
+    let .Some(i) = s.seen.find(kind, s.cfg.active, id) else { return -1.0 }
+    let x = s.seen.list[i]
+    if x.done { 1.0 } else { x.pos.to_f32() / std.num.max(x.length, 1).to_f32() }
+}
+
+priv fn title_card(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, i: u64, slot: u64, w: f32, order: u64) {
+    let sk = s.skin()
+    let (id, name, tag, art, rating) = if s.series { let t = s.shows.titles[i]; (t.id.clone(), t.name.clone(), t.tag.clone(), t.art.clone(), t.rating.clone()) }
+        else { let t = s.films.titles[i]; (t.id.clone(), t.name.clone(), t.tag.clone(), t.art.clone(), t.rating.clone()) }
+    let me = v.scope_id().index(slot)
+    let over = v.hover_within(me)
+    let tall = std.f32.floor(w * 1.5)
+    let st = v.style(arrive(ui.Style { radius: sk.r(14.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.05)) }, bloodlive.fx.rise(s.age(), order)))
+    v.col_ix(slot, ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(tall + 54.0), style: st }) { mut v =>
+        v.on_click(.Open(if s.series { .Series(i) } else { .Film(i) }))
+        v.describe_click_label("Open $name")
+        v.stack("pic", ui.Box { w: .Fill, h: bloodlive.theme.fixed(tall) }) { mut v =>
+            poster(s, mut v, "p", art, name, w, tall)
+            if !tag.is_empty() { v.col("tag", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0) }) { mut v => badge(sk, mut v, "b", tag) } }
+            if !s.series {
+                let part = watched(s, "film", id)
+                if part >= 0.0 { v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0) }) { mut v => progress(sk, mut v, "bar", w - 16.0, part) } }
+            }
+        }
+        v.col("t", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            bloodlive.theme.line(mut v, "n", name, 14.0, bloodlive.theme.SEMIBOLD, if over { 0xFFFFFF } else { sk.text }, w - 14.0)
+            if !rating.is_empty() { bloodlive.theme.say(mut v, "r", "Rated $rating", 12.5, bloodlive.theme.REGULAR, sk.muted) }
+        }
+    }
+}
+
+pub fn demand(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
+    if !s.is_xtream() {
+        empty(sk, mut v, .Film, "Films and series need a provider login", "Playlists only carry channels. Add your Xtream login in Settings to see films here.")
+        return
+    }
+    let k: u64 = if s.series { 1 } else { 0 }
+    let gw = grid_width(vp.w)
+    v.row("demand", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: EDGE, right: EDGE, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("side", ui.Box { w: bloodlive.theme.fixed(SIDE), h: .Fill, gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 20.0 } }) { mut v =>
+            choices(sk, mut v, "what", ["Films", "Series"], [], k, "demand-pill") { i => .Series(i == 1) }
+            v.scroll("cats", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: v.style(card(sk, false)), pad: ui.Insets.all(8.0) }) { mut v =>
+                let n = if s.series { s.shows.groups.len() } else { s.films.groups.len() }
+                let total = if s.series { s.shows.titles.len() } else { s.films.titles.len() }
+                if n > 0 { edit_row(s, mut v, k + 1) }
+                if !s.editing { side_row(s, mut v, "all", .Some(.Film), if s.series { "All series" } else { "All films" }, total, s.cat.is_none(), .None, .Cat(.None), 0) }
+                for g in 0..n {
+                    let (name, count) = if s.series { (s.shows.groups[g].name.clone(), s.shows.groups[g].count) } else { (s.films.groups[g].name.clone(), s.films.groups[g].count) }
+                    let off = s.cat_hidden(s.series, g)
+                    if s.editing { side_row(s, mut v, "g$g", .None, name, count, false, .Some(!off), .HideCat { kind: k + 1, g }, 0) }
+                    else if !off { side_row(s, mut v, "g$g", .None, name, count, s.cat == .Some(g), .None, .Cat(.Some(g)), g + 1) }
+                }
+            }
+        }
+        v.col("main", ui.Box { w: bloodlive.theme.fixed(gw), h: .Fill, gap: 12.0 }) { mut v =>
+            let name = if s.cat is .Some(g) { if s.series { s.shows.groups[g].name.clone() } else { s.films.groups[g].name.clone() } } else if s.series { "All series" } else { "All films" }
+            v.col("title", ui.Box { h: .Hug }) { mut v =>
+                bloodlive.fx.split(mut v, "t", bloodlive.theme.fit(mut v, sk.cap(name), 32.0, bloodlive.theme.SEMIBOLD, gw - 20.0), 32.0, bloodlive.theme.SEMIBOLD, sk.text, s.age())
+                bloodlive.theme.say(mut v, "n", if s.vod_at[k] == 2 { "${bloodlive.text.grouped(s.posters.len())} ${if s.series { "series" } else if s.posters.len() == 1 { "film" } else { "films" }}" } else { " " }, 14.0, bloodlive.theme.MEDIUM, sk.muted)
+            }
+            if s.vod_at[k] < 2 { waiting(s, mut v, if s.series { "Loading series" } else { "Loading films" }); return }
+            if s.vod_at[k] == 3 { empty(sk, mut v, .Alert, "Nothing to show here", if s.vod_why.is_empty() { "This provider sent no list." } else { s.vod_why }); return }
+            if s.posters.is_empty() { empty(sk, mut v, .EyeOff, "Every category is hidden", "Press Edit beside the categories to bring some back."); return }
+            let (cols, cw, step) = poster_columns(gw)
+            let rows = (s.posters.len() + cols - 1) / cols
+            let first = std.num.min(if s.demand_row > 1 { s.demand_row - 1 } else { 0 }, rows)
+            let last = std.num.min(first + (vp.h / step).to_u64() + 4, rows)
+            v.scroll(posters_key(s), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if first > 0 { gap(mut v, "above", first.to_f32() * step) }
+                for r in first..last {
+                    v.row_ix(r, ui.Box { h: bloodlive.theme.fixed(step), gap: GAP }) { mut v =>
+                        for i in (r * cols)..std.num.min(r * cols + cols, s.posters.len()) { title_card(s, mut v, s.posters[i], i - r * cols, cw, if s.demand_row == 0 { i } else { 0 }) }
+                    }
+                }
+                if last < rows { gap(mut v, "below", (rows - last).to_f32() * step) }
+                gap(mut v, "end", 30.0)
+            }
+        }
+    }
+}
+
+/// The head of a category list: its name, and the switch that shows which ones are hidden.
+pub fn edit_row(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, kind: u64) {
+    let sk = s.skin()
+    v.row("edit", ui.Box { h: bloodlive.theme.fixed(36.0), align: .Center, pad: ui.Insets { left: 12.0, right: 2.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        bloodlive.theme.say(mut v, "t", "Categories", 12.5, bloodlive.theme.SEMIBOLD, sk.muted)
+        v.space()
+        link(sk, mut v, "e", if s.editing { "Done" } else { "Edit" }, if s.editing { "Finish choosing categories" } else { "Choose which categories show" }, .EditCats)
+    }
+    if s.editing {
+        v.row("all-none", ui.Box { h: bloodlive.theme.fixed(36.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            link(sk, mut v, "s", "Show all", "Show every category", .HideAll { kind, on: false })
+            link(sk, mut v, "h", "Hide all", "Hide every category", .HideAll { kind, on: true })
+        }
+    }
+}
+
+/// Words that act as a small button.
+pub fn link(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, name: str, label: str, move msg: bloodlive.Msg) {
+    let st = v.style(ui.Style { radius: sk.r(9.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.08)) })
+    v.row(key, ui.Box { w: .Hug, h: bloodlive.theme.fixed(30.0), align: .Center, style: st, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        bloodlive.theme.say(mut v, "t", name, 13.0, bloodlive.theme.SEMIBOLD, sk.soft)
+    }
+}
+
+// --- Detail sheets ---
+
+/// A dim layer over the page with a panel in it. Keys declared outside a layer that covers the page
+/// do not reach it, so Escape is declared again.
+priv fn layer(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, key: str, w: f32, close: |()| -> bloodlive.Msg, body: |mut ui.View<bloodlive.Msg>| -> ()) {
+    let sk = s.skin()
+    let scrim = v.style(ui.Style { overlay: true, bg: .Some(bloodlive.theme.tint(0x000000, 0.78)), fade_enter: true, fade_exit: true })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.on_click(close(()))
+        v.key(.Escape, ui.Mods {}, .Escape)
+        let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.RADIUS + 2.0), bg: .Some(bloodlive.theme.ink(sk.card)), border_w: 1.0, border: .Some(bloodlive.theme.ink(sk.line)), clip_children: true })
+        v.col("panel", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, style: st }) { mut v =>
+            v.on_click(.Nothing)
+            body(mut v)
+        }
+    }
+}
+
+pub fn sheet(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    match s.sheet {
+        .None => {}
+        .Show { ix, at } => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, 620.0), { _ => .CloseSheet }) { mut v => show_sheet(s, mut v, ix, at, std.num.min(vp.w - 48.0, 620.0)) }
+        .Film(i) => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, 800.0), { _ => .CloseSheet }) { mut v => title_sheet(s, mut v, s.films.titles[i], i, false, std.num.min(vp.w - 48.0, 800.0), vp.h) }
+        .Series(i) => layer(s, mut v, "sheet", std.num.min(vp.w - 48.0, 800.0), { _ => .CloseSheet }) { mut v => title_sheet(s, mut v, s.shows.titles[i], i, true, std.num.min(vp.w - 48.0, 800.0), vp.h) }
+    }
+}
+
+priv fn show_sheet(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, ix: u64, at: u64, w: f32) {
+    let sk = s.skin()
+    let .Some(p) = s.show_at(ix, at) else { return }
+    let c = s.lib.channels[ix]
+    let on = p.start <= s.now && p.stop > s.now
+    let past = p.stop <= s.now
+    let kept = !s.past_url(ix, at).is_empty()
+    v.col("in", ui.Box { h: .Hug, gap: 16.0, pad: ui.Insets.all(28.0) }) { mut v =>
+        v.row("ch", ui.Box { h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+            logo(s, mut v, "l", ix, 72.0, 48.0, bloodlive.theme.ink(sk.well))
+            v.col("t", ui.Box { h: .Hug }) { mut v =>
+                bloodlive.theme.line(mut v, "n", c.name, 15.0, bloodlive.theme.SEMIBOLD, sk.soft, w - 200.0)
+                bloodlive.theme.say(mut v, "w", "${s.day(p.start)}, ${s.clock(p.start)} to ${s.clock(p.stop)}", 14.0, bloodlive.theme.REGULAR, sk.muted)
+            }
+            v.space()
+            icon_button(sk, mut v, "x", .Close, "Close", 38.0, sk.soft, .CloseSheet)
+        }
+        v.col("name", ui.Box { w: bloodlive.theme.fixed(w - 56.0), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", bloodlive.text.clip(p.title, 160), 28.0, bloodlive.theme.SEMIBOLD, sk.text) }
+        if on { progress(sk, mut v, "bar", w - 56.0, part_of(p, s.now)) }
+        if !p.about.is_empty() { v.col("about", ui.Box { w: bloodlive.theme.fixed(w - 56.0), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", p.about, 14.5, bloodlive.theme.REGULAR, sk.soft) } }
+        v.row("acts", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            if on { button(sk, mut v, "live", .Some(.Play), "Watch live", .Solid, .Play(ix)) }
+            if kept { button(sk, mut v, "start", .Some(.Back), if on { "From the start" } else { "Watch it" }, if on { .Quiet } else { .Solid }, .PlayPast { ix, at }) }
+            if !past {
+                let booked = s.booked(ix, at).is_some()
+                button(sk, mut v, "rec", .Some(if booked { .Close } else { .Rec }), if booked { "Don't record" } else { "Record" }, if on || kept || booked { .Quiet } else { .Solid }, .Book { ix, at })
+            }
+            let ruled = s.ruled(ix, at).is_some()
+            button(sk, mut v, "every", .None, if ruled { "Stop recording every time" } else { "Record every time" }, .Quiet, .Every { ix, at })
+        }
+        if past && !kept { bloodlive.theme.say(mut v, "gone", if c.days == 0 { "This channel has no archive, so it cannot be watched again." } else { "The provider no longer keeps this one." }, 13.5, bloodlive.theme.REGULAR, sk.muted) }
+    }
+}
+
+priv fn title_sheet(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, t: bloodlive.vod.Title, i: u64, series: bool, w: f32, vh: f32) {
+    let sk = s.skin()
+    let pw: f32 = if series { 130.0 } else { 220.0 }
+    let room = w - 56.0 - pw - 26.0
+    let known = if s.detail is .Some(d) { d.id == t.id } else { false }
+    v.col("in", ui.Box { h: .Hug, gap: 18.0, pad: ui.Insets.all(28.0) }) { mut v =>
+        v.row("top", ui.Box { h: .Hug, gap: 26.0 }) { mut v =>
+            poster(s, mut v, "p", t.art, t.name, pw, pw * 1.5)
+            v.col("words", ui.Box { w: bloodlive.theme.fixed(room), h: .Hug, gap: 10.0 }) { mut v =>
+                v.row("h", ui.Box { h: .Hug, align: .Center }) { mut v =>
+                    v.col("n", ui.Box { w: bloodlive.theme.fixed(room - 46.0), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", bloodlive.text.clip(t.name, 120), 28.0, bloodlive.theme.SEMIBOLD, sk.text) }
+                    v.space()
+                    icon_button(sk, mut v, "x", .Close, "Close", 38.0, sk.soft, .CloseSheet)
+                }
+                if !known { bloodlive.fx.shiny(mut v, "w", "Loading details", 14.5, bloodlive.theme.MEDIUM, 0x7A7B81, if s.cfg.calm { 0.0 } else { s.t }) }
+                if s.detail is .Some(d) { if known {
+                    let bits: Vec<str> = []
+                    if !d.year.is_empty() { bits.push(d.year.clone()) }
+                    if d.seconds > 0 { bits.push(bloodlive.minutes_text(d.seconds)) }
+                    if !d.genre.is_empty() { bits.push(d.genre.clone()) }
+                    if !t.rating.is_empty() { bits.push("Rated ${t.rating}") }
+                    if !t.tag.is_empty() { bits.push(t.tag.clone()) }
+                    if bits.len() > 0 { bloodlive.theme.line(mut v, "b", bloodlive.text.listed(bits), 14.0, bloodlive.theme.MEDIUM, sk.muted, room) }
+                    if !d.about.is_empty() { bloodlive.theme.say(mut v, "a", bloodlive.text.clip(d.about, if series { 260 } else { 520 }), 14.5, bloodlive.theme.REGULAR, sk.soft) }
+                    if !d.cast.is_empty() && !series { bloodlive.theme.say(mut v, "c", "With ${bloodlive.text.clip(d.cast, 140)}", 13.5, bloodlive.theme.REGULAR, sk.muted) }
+                } }
+                if !series {
+                    v.row("acts", ui.Box { h: .Hug, gap: 10.0, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
+                        let from = s.seen.resume("film", s.cfg.active, t.id)
+                        button(sk, mut v, "go", .Some(.Play), if from > 0 { "Go on from ${bloodlive.length_text(from.to_f64())}" } else { "Watch" }, .Solid, .PlayFilm { ix: i, over: false })
+                        if from > 0 { button(sk, mut v, "again", .None, "From the start", .Quiet, .PlayFilm { ix: i, over: true }) }
+                    }
+                }
+            }
+        }
+        if series { if s.detail is .Some(d) { if known { episodes(s, mut v, d, w - 56.0, vh) } } }
+    }
+}
+
+priv fn episodes(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, d: bloodlive.vod.Detail, w: f32, vh: f32) {
+    let sk = s.skin()
+    if d.episodes.is_empty() { bloodlive.theme.say(mut v, "none", "No episodes are listed for this series.", 14.0, bloodlive.theme.REGULAR, sk.muted); return }
+    if d.seasons.len() > 1 {
+        let across = std.num.max((w / 104.0).to_u64(), 1)
+        for r in 0..(d.seasons.len() + across - 1) / across { v.row("seasons$r", ui.Box { h: bloodlive.theme.fixed(34.0), gap: 6.0 }) { mut v =>
+            for k in r * across..std.num.min((r + 1) * across, d.seasons.len()) {
+                let n = d.seasons[k]
+                let here = n == s.season
+                let st = v.style(ui.Style { radius: sk.r(10.0), bg: .Some(bloodlive.theme.ink(if here { sk.chip } else { sk.well })), hover_bg: .Some(bloodlive.theme.ink(if here { sk.chip } else { sk.raised })) })
+                v.row_ix(n, ui.Box { w: .Hug, h: bloodlive.theme.fixed(34.0), align: .Center, style: st, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                    v.on_click(.Season(n))
+                    v.describe_radio(here)
+                    bloodlive.theme.say(mut v, "t", "Season $n", 13.5, bloodlive.theme.SEMIBOLD, if here { sk.on_chip } else { sk.soft })
+                }
+            }
+        } }
+    }
+    v.scroll("eps", ui.Box { h: bloodlive.theme.fixed(std.num.clamp(vh - 440.0, 150.0, 340.0)), gap: 2.0 }) { mut v =>
+        for i in 0..d.episodes.len() {
+            let e = d.episodes[i]
+            if e.season != s.season { continue }
+            let part = watched(s, "episode", e.id)
+            let st = v.style(ui.Style { radius: sk.r(12.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.06)) })
+            v.row_ix(i, ui.Box { h: bloodlive.theme.fixed(52.0), gap: 14.0, align: .Center, style: st, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.on_click(.PlayEpisode { at: i, over: part >= 1.0 })
+                v.describe_click_label("Watch episode ${e.number}, ${e.name}")
+                v.row("n", ui.Box { w: bloodlive.theme.fixed(26.0), h: .Hug, justify: .End }) { mut v => bloodlive.theme.say(mut v, "t", "${e.number}", 14.0, bloodlive.theme.SEMIBOLD, sk.muted) }
+                bloodlive.theme.line(mut v, "t", e.name, 14.5, bloodlive.theme.MEDIUM, if part >= 1.0 { sk.muted } else { sk.text }, w - 250.0)
+                v.space()
+                if part >= 1.0 { bloodlive.icon.show(mut v, "ok", .Check, 15.0, bloodlive.theme.ink(sk.muted)) } else if part >= 0.0 { progress(sk, mut v, "bar", 70.0, part) }
+                if e.seconds > 0 { bloodlive.theme.say(mut v, "l", bloodlive.minutes_text(e.seconds), 13.0, bloodlive.theme.REGULAR, sk.muted) }
+            }
+        }
+    }
+}
+
+/// A question with two answers.
+pub fn asking(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
+    let .Some(q) = s.ask else { return }
+    let w = std.num.min(vp.w - 48.0, 460.0)
+    layer(s, mut v, "ask", w, { _ => .No }) { mut v =>
+        v.key(.Enter, ui.Mods {}, .Yes)
+        v.col("in", ui.Box { h: .Hug, gap: 12.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            v.col("w", ui.Box { w: bloodlive.theme.fixed(w - 56.0), h: .Hug, gap: 10.0 }) { mut v =>
+                bloodlive.theme.say(mut v, "t", q.title, 22.0, bloodlive.theme.SEMIBOLD, sk.text)
+                bloodlive.theme.say(mut v, "b", q.body, 14.5, bloodlive.theme.REGULAR, sk.soft)
+            }
+            v.row("acts", ui.Box { h: .Hug, gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } }) { mut v =>
+                button(sk, mut v, "y", .None, q.yes, .Solid, .Yes)
+                button(sk, mut v, "n", .None, "Cancel", .Quiet, .No)
+            }
+        }
+    }
+}
+
+/// What changed in the version that is ready.
+pub fn news(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
+    let .Some(r) = s.newest else { return }
+    let w = std.num.min(vp.w - 48.0, 600.0)
+    layer(s, mut v, "news", w, { _ => .Notes }) { mut v =>
+        v.col("in", ui.Box { h: .Hug, gap: 14.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            bloodlive.theme.say(mut v, "t", "BloodLive ${r.version}", 24.0, bloodlive.theme.SEMIBOLD, sk.text)
+            v.scroll("notes", ui.Box { h: bloodlive.theme.fixed(std.num.min(vp.h * 0.5, 360.0)), gap: 8.0 }) { mut v =>
+                let lines = bloodlive.update.plain_notes(r.notes)
+                for i in 0..lines.len() { v.col_ix(i, ui.Box { w: bloodlive.theme.fixed(w - 70.0), h: .Hug }) { mut v => bloodlive.theme.say(mut v, "t", lines[i], 14.0, bloodlive.theme.REGULAR, sk.soft) } }
+            }
+            v.row("acts", ui.Box { h: .Hug, gap: 10.0 }) { mut v =>
+                update_button(s, mut v)
+                button(sk, mut v, "n", .None, "Close", .Quiet, .Notes)
+            }
+        }
+    }
+}
+
+/// The one button that fits how far the update has come.
+pub fn update_button(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+    let sk = s.skin()
+    match s.updating {
+        1 => bloodlive.fx.shiny(mut v, "u", "Looking", 14.5, bloodlive.theme.SEMIBOLD, 0x7A7B81, if s.cfg.calm { 0.0 } else { s.t })
+        2 => bloodlive.fx.shiny(mut v, "u", "Downloading", 14.5, bloodlive.theme.SEMIBOLD, 0x7A7B81, if s.cfg.calm { 0.0 } else { s.t })
+        3 => button(sk, mut v, "u", .Some(.Refresh), "Restart BloodLive", .Solid, .Restart)
+        _ => if s.newest is .Some(r) { button(sk, mut v, "u", .Some(.Down), "Update to ${r.version}", .Solid, .Install) } else { button(sk, mut v, "u", .None, "Look now", .Quiet, .LookNow) }
+    }
+}

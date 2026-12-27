@@ -1,0 +1,806 @@
+/// What is on the screen besides a plain channel: films, episodes, past programmes and recordings,
+/// moving about in time, several pictures at once, and the provider's limits.
+namespace bloodlive
+
+// --- Hidden categories ---
+
+/// The settings' name for a category. `kind` is 0 live, 1 films, 2 series.
+pub fn State.cat_key(s: State, kind: u64, name: str) -> str { "${s.cfg.active}|${match kind { 0 => "live", 1 => "film", _ => "show" }}|$name" }
+
+pub fn State.is_hidden(s: State, ix: u64) -> bool {
+    let g = s.lib.channels[ix].group
+    g < s.hid.len() && s.hid[g]
+}
+
+/// Works out which categories show, and their order by size.
+pub fn State.sort_out(mut s: State) {
+    s.hid.clear()
+    for g in 0..s.lib.groups.len() { s.hid.push(s.cfg.hidden.contains(s.cat_key(0, s.lib.groups[g].name))) }
+    s.top.clear()
+    for g in 0..s.lib.groups.len() { if !s.hid[g] { s.top.push(g) } }
+    let sizes: Vec<u64> = []
+    for g in s.lib.groups { sizes.push(g.count) }
+    s.top.sort_by { a, b => if sizes[a] > sizes[b] { Ordering.Less } else if sizes[a] < sizes[b] { Ordering.Greater } else { Ordering.Equal } }
+}
+
+/// Channels with a guide: favourites first, and none from hidden categories.
+pub fn State.sort_guided(mut s: State) {
+    s.guided.clear()
+    let seen: Map<u64, bool> = Map.new()
+    for ix in s.favorites { if ix < s.lanes.len() && s.lanes[ix].is_some() { s.guided.push(ix); seen.insert(ix, true) } }
+    for ix in 0..s.lanes.len() { if s.lanes[ix].is_some() && !seen.contains(ix) && !s.is_hidden(ix) { s.guided.push(ix) } }
+}
+
+priv fn State.hide(mut s: State, kind: u64, g: Option<u64>, on: Option<bool>) {
+    let names: Vec<str> = []
+    if kind == 0 { for x in s.lib.groups { names.push(x.name.clone()) } }
+    else if kind == 1 { for x in s.films.groups { names.push(x.name.clone()) } }
+    else { for x in s.shows.groups { names.push(x.name.clone()) } }
+    for i in 0..names.len() {
+        if g is .Some(only) { if only != i { continue } }
+        let key = s.cat_key(kind, names[i])
+        if on is .Some(want) { if s.cfg.hidden.contains(key) == want { continue } }
+        s.cfg.flip_hidden(key)
+    }
+    if kind == 0 {
+        s.sort_out()
+        s.sort_guided()
+        s.fill()
+    } else { s.fill_posters() }
+    s.todo.push(.Save)
+}
+
+// --- The account and its streams ---
+
+/// Whether the active source is a provider login, which is what films, series and limits come from.
+pub fn State.is_xtream(s: State) -> bool { if s.cfg.source(s.cfg.active) is .Some(i) { s.cfg.sources[i].kind == "xtream" } else { false } }
+
+pub fn State.source_now(s: State) -> Option<bloodlive.store.Source> { if s.cfg.source(s.cfg.active) is .Some(i) { .Some(s.cfg.sources[i].clone()) } else { .None } }
+
+pub fn State.ask_account(mut s: State) {
+    if !s.is_xtream() { return }
+    if s.source_now() is .Some(source) { s.todo.push(.Job(.Account { source })) }
+}
+
+/// Forgets what belonged to the source that was in use.
+pub fn State.new_source(mut s: State) {
+    s.account = .None
+    s.films = bloodlive.vod.Shelf {}
+    s.shows = bloodlive.vod.Shelf {}
+    s.vod_at = [0, 0]
+    s.vod_why = ""
+    s.cat = .None
+    s.posters.clear()
+    s.detail = .None
+    s.sheet = .None
+    s.hits.clear()
+    s.editing = false
+}
+
+/// Whether the main picture has a stream open at the provider.
+pub fn State.streaming(s: State) -> bool {
+    if s.phase == .Failed || s.phase == .Ended || s.phase == .Idle { return false }
+    if s.clip is .Some(c) { c.kind != .File } else { s.current.is_some() }
+}
+
+/// Streams this app has open at the provider.
+pub fn State.ours(s: State) -> u64 {
+    let n: u64 = if s.streaming() { 1 } else { 0 }
+    for r in s.recs { if !r.inline { n += 1 } }
+    n + s.tiles.len()
+}
+
+/// Streams in use on this login, here and elsewhere, as far as is known.
+pub fn State.in_use(s: State) -> u64 {
+    let .Some(a) = s.account else { return s.ours() }
+    (if a.open > s.counted { a.open - s.counted } else { 0 }) + s.ours()
+}
+
+/// Whether `add` more streams stay within what the provider allows.
+pub fn State.room_for(s: State, add: u64) -> bool {
+    let .Some(a) = s.account else { return true }
+    a.most == 0 || add == 0 || s.in_use() + add <= a.most
+}
+
+/// True when `add` streams may be opened now. Otherwise the viewer is asked, and `again` runs after a yes.
+pub fn State.may_open(mut s: State, add: u64, move again: Msg) -> bool {
+    if s.sure || !s.cfg.guard || s.room_for(add) { return true }
+    let most = if s.account is .Some(a) { a.most } else { 0 }
+    s.ask = .Some(Ask {
+        title: "Your provider's limit is reached"
+        body: "This login allows ${if most == 1 { "1 stream" } else { "$most streams" }} at a time, and ${s.in_use()} ${if s.in_use() == 1 { "is" } else { "are" }} in use here or on another device. Opening one more may cut one of them off."
+        yes: "Open anyway"
+    })
+    s.pending.clear()
+    s.pending.push(move again)
+    false
+}
+
+/// A recording taken from the picture on the screen ends when that picture changes, so that is asked first.
+pub fn State.may_leave(mut s: State, move again: Msg) -> bool {
+    let at = s.inline_rec()
+    if at.is_none() { return true }
+    if s.sure { if at is .Some(i) { s.stop_rec(i) }; return true }
+    s.ask = .Some(Ask { title: "Stop the recording?", body: "Your provider allows one stream, so this channel is being recorded from the screen. Changing it ends the recording.", yes: "Stop and change" })
+    s.pending.clear()
+    s.pending.push(move again)
+    false
+}
+
+priv fn State.inline_rec(s: State) -> Option<u64> {
+    for i in 0..s.recs.len() { if s.recs[i].inline { return .Some(i) } }
+    .None
+}
+
+// --- Starting and stopping ---
+
+/// Notes how far a film or recording got, and lets it go.
+pub fn State.leave_clip(mut s: State) {
+    s.note_seen()
+    s.clip = .None
+    s.next_at = 0.0
+}
+
+/// Nothing on the screen.
+pub fn State.hush(mut s: State) {
+    s.leave_clip()
+    s.current = .None
+    s.phase = .Idle
+    s.full = false
+    s.stats = false
+    s.todo.push(.Stop)
+}
+
+pub fn State.again(mut s: State) {
+    if s.current is .Some(ix) { let full = s.full; s.tune(ix); s.full = full } else if s.clip.is_some() {
+        let full = s.full
+        s.fresh_picture()
+        s.full = full
+        s.todo.push(.Play)
+    }
+}
+
+pub fn State.start_clip(mut s: State, move c: Clip) {
+    if !s.has_player { s.say("Playback needs libmpv, which is not installed."); return }
+    s.leave_clip()
+    s.current = .None
+    s.close_tiles()
+    s.clip = .Some(move c)
+    s.fresh_picture()
+    s.todo.push(.Play)
+}
+
+/// Where the clip being opened should start.
+pub fn State.clip_start(s: State) -> i64 {
+    let .Some(c) = s.clip else { return 0 }
+    if c.kind == .Past { 0 } else { s.seen.resume(seen_kind(c.kind), c.source, c.id) }
+}
+
+pub fn seen_kind(k: Kind) -> str { match k { .Film => "film", .Episode => "episode", _ => "file" } }
+
+pub fn State.note_seen(mut s: State) {
+    let .Some(c) = s.clip else { return }
+    if c.kind == .Past || s.reach.length < 60.0 { return }
+    let pos = if s.phase == .Ended { s.reach.length } else { s.reach.pos }
+    if pos < 5.0 { return }
+    s.seen.note(bloodlive.seen.Seen {
+        kind: seen_kind(c.kind), source: c.source, id: c.id.clone(), ext: c.ext.clone(), title: c.title.clone(), sub: c.sub.clone(), art: c.art.clone(), show: c.show.clone()
+        pos: pos.to_i64(), length: s.reach.length.to_i64(), at: s.now
+    })
+    s.todo.push(.Seen)
+}
+
+pub fn State.play_film(mut s: State, ix: u64, over: bool) {
+    let .Some(src) = s.source_now() else { return }
+    let t = s.films.titles[ix]
+    let length = if s.detail is .Some(d) { if d.id == t.id { d.seconds } else { 0 } } else { 0 }
+    let c = Clip { kind: .Film, source: src.id, id: t.id.clone(), ext: t.ext.clone(), title: t.name.clone(), art: t.art.clone(), length, url: bloodlive.xtream.file_url(bloodlive.work.account_of(src), "movie", t.id, t.ext) }
+    if over { s.forget("film", src.id, c.id) }
+    s.start_clip(move c)
+}
+
+/// Plays an episode of the series whose details are loaded.
+pub fn State.play_episode(mut s: State, at: u64, over: bool) {
+    let .Some(src) = s.source_now() else { return }
+    let .Some(d) = s.detail else { return }
+    if at >= d.episodes.len() { return }
+    let e = d.episodes[at]
+    let name: str = ""
+    let art: str = ""
+    for t in s.shows.titles { if t.id == d.id { name = t.name.clone(); art = t.art.clone() } }
+    // Started from Home, the list may not be loaded; the episode before this one knows.
+    if name.is_empty() { if s.clip is .Some(c) { name = c.title.clone(); art = c.art.clone() } }
+    let c = Clip {
+        kind: .Episode, source: src.id, id: e.id.clone(), ext: e.ext.clone(), title: name, sub: "S${e.season} E${e.number}, ${e.name}", art, show: d.id.clone(), length: e.seconds
+        url: bloodlive.xtream.file_url(bloodlive.work.account_of(src), "series", e.id, e.ext)
+    }
+    if over { s.forget("episode", src.id, c.id) }
+    s.start_clip(move c)
+}
+
+priv fn State.forget(mut s: State, kind: str, source: u64, id: str) {
+    s.seen.list.retain { x => !(x.kind == kind && x.source == source && x.id == id) }
+    s.todo.push(.Seen)
+}
+
+/// The episode `by` places from the one playing, when the series' details are loaded.
+pub fn State.episode_after(s: State, by: i64) -> Option<u64> {
+    let .Some(c) = s.clip else { return .None }
+    let .Some(d) = s.detail else { return .None }
+    if c.kind != .Episode || d.id != c.show { return .None }
+    for i in 0..d.episodes.len() {
+        if d.episodes[i].id != c.id { continue }
+        let to = i.to_i64() + by
+        return if to >= 0 && to < d.episodes.len().to_i64() { .Some(to.to_u64()) } else { .None }
+    }
+    .None
+}
+
+/// The address of a programme that already aired, or "" when it cannot be had.
+pub fn State.past_url(s: State, ix: u64, at: u64) -> str {
+    let .Some(p) = s.show_at(ix, at) else { return "" }
+    let c = s.lib.channels[ix]
+    if c.days == 0 || p.start >= s.now || p.start < s.now - c.days.to_i64() * 86400 { return "" }
+    let zone = if s.account is .Some(a) { a.zone } else { 0 }
+    bloodlive.catchup.url(c, p.start, std.num.min(p.stop, s.now), s.now, zone)
+}
+
+/// The most days of past programmes any channel keeps, up to a week.
+pub fn State.archive(s: State) -> u64 {
+    let n: u64 = 0
+    for c in s.lib.channels { if c.days > n { n = c.days } }
+    std.num.min(n, 7)
+}
+
+/// One programme of a channel, by its place in the lane.
+pub fn State.show_at(s: State, ix: u64, at: u64) -> Option<view bloodlive.epg.Programme> {
+    if ix >= s.lanes.len() { return .None }
+    let .Some(lane) = s.lanes[ix] else { return .None }
+    s.guide.lanes[lane].get_view(at)
+}
+
+priv fn State.play_past(mut s: State, ix: u64, at: u64) {
+    let url = s.past_url(ix, at)
+    if url.is_empty() { s.say("This provider does not keep that programme."); return }
+    let ch = s.lib.channels[ix]
+    let c = Clip { kind: .Past, source: s.cfg.active, id: url.clone(), title: "", url, channel: ch.url.clone(), art: ch.logo.clone(), agent: ch.agent.clone(), referer: ch.referer.clone() }
+    if s.show_at(ix, at) is .Some(p) {
+        c.title = p.title.clone()
+        c.sub = "${ch.name}, ${s.day(p.start)} ${s.clock(p.start)}"
+        c.length = p.stop - p.start
+    }
+    s.start_clip(move c)
+}
+
+/// Picks up something from the watch history.
+priv fn State.go_on(mut s: State, i: u64) {
+    if i >= s.seen.list.len() { return }
+    let x = s.seen.list[i].clone()
+    if x.kind == "file" { s.start_clip(Clip { kind: .File, id: x.id.clone(), title: x.title, sub: x.sub, url: x.id }); return }
+    let .Some(k) = s.cfg.source(x.source) else { s.say("The source this came from was removed."); return }
+    let src = s.cfg.sources[k].clone()
+    let film = x.kind == "film"
+    if !film { s.todo.push(.Job(.Detail { source: src.clone(), series: true, id: x.show.clone() })) }
+    s.start_clip(Clip {
+        kind: if film { .Film } else { .Episode }, source: x.source, id: x.id.clone(), ext: x.ext.clone(), title: x.title, sub: x.sub, art: x.art, show: x.show, length: x.length
+        url: bloodlive.xtream.file_url(bloodlive.work.account_of(src), if film { "movie" } else { "series" }, x.id, x.ext)
+    })
+}
+
+/// The newest `most` films and episodes that were not watched to the end, as places in the history.
+pub fn State.unfinished(s: State, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.seen.list.len() {
+        let x = s.seen.list[i]
+        if out.len() >= most { break }
+        if x.done || x.pos < 60 || x.kind == "file" || s.cfg.source(x.source).is_none() { continue }
+        out.push(i)
+    }
+    out
+}
+
+// --- Moving in time ---
+
+/// The stretch the time bar covers: all of a film, or as much live TV as may be gone back over.
+pub fn State.span(s: State) -> (f64, f64) {
+    if s.clip.is_some() { return (s.reach.from, s.reach.to) }
+    let end = s.live_edge()
+    let from = std.num.max(s.reach.from, end - s.cfg.rewind.to_f64() * 60.0)
+    (from, std.num.max(end, from))
+}
+
+/// Where live TV is when nobody has gone back.
+pub fn State.live_edge(s: State) -> f64 { std.num.max(s.reach.to - (if s.lag > 9000.0 { 0.0 } else { s.lag }), s.reach.pos) }
+
+/// Seconds behind live, or 0.
+pub fn State.behind(s: State) -> f64 {
+    if s.clip.is_some() || s.lag > 9000.0 { return 0.0 }
+    let d = s.reach.to - s.lag - s.reach.pos
+    if d < 4.0 { 0.0 } else { d }
+}
+
+pub fn State.can_seek(s: State) -> bool {
+    if s.phase != .Playing { return false }
+    let (a, b) = s.span()
+    if s.clip.is_some() { b - a > 1.0 } else { s.cfg.rewind > 0 && b - a > 4.0 }
+}
+
+/// Takes in where the player is.
+pub fn State.heed(mut s: State, r: bloodlive.player.Reach) {
+    s.reach = r
+    if s.current.is_some() && s.phase == .Playing && r.to > r.pos && !s.paused {
+        let d = r.to - r.pos
+        // The shortest distance to the newest second is what this stream needs to run smoothly.
+        if d < s.lag { s.lag = d }
+    }
+    if s.slow_until > 0.0 && r.pos >= s.slow_until { s.slow_until = 0.0; s.pace(SPEED_1) }
+    // Nothing plays faster than it airs.
+    if s.current.is_some() && s.speed > SPEED_1 && s.behind() == 0.0 { s.pace(SPEED_1) }
+}
+
+pub fn State.pace(mut s: State, k: u64) {
+    s.speed = k
+    s.todo.push(.Set { name: "speed", value: SPEEDS[k].clone() })
+}
+
+priv fn State.seek(mut s: State, at: f64) {
+    let (a, b) = s.span()
+    let to = std.num.clamp(at, a, std.num.max(b - (if s.clip.is_some() { 2.0 } else { 0.0 }), a))
+    s.reach.pos = to
+    s.next_at = 0.0
+    s.todo.push(.Seek { at: to })
+}
+
+priv fn State.unpause(mut s: State) {
+    if s.paused { s.paused = false; s.todo.push(.Pause { on: false }) }
+}
+
+// --- Several pictures ---
+
+/// The tiles share the window with the main picture, up to four in all.
+pub const MOST_TILES: u64 = 3
+
+pub fn State.close_tiles(mut s: State) {
+    if s.tiles.is_empty() { return }
+    s.tiles.clear()
+    s.listen_to(0)
+}
+
+/// Sound comes from one picture.
+pub fn State.listen_to(mut s: State, k: u64) { s.ear = if k > s.tiles.len() { 0 } else { k } }
+
+priv fn State.toggle_tile(mut s: State, ix: u64) {
+    if ix >= s.lib.channels.len() { return }
+    let url = s.lib.channels[ix].url.clone()
+    if s.current is .Some(k) { if k == ix { return } }
+    for i in 0..s.tiles.len() { if s.tiles[i].url == url { s.drop_tile(i); return } }
+    if s.tiles.len() >= MOST_TILES { s.say("Four pictures fit at once. Close one first."); return }
+    if !s.may_open(1, .Tile(ix)) { return }
+    s.tiles.push(Tile { url, ix })
+}
+
+priv fn State.drop_tile(mut s: State, i: u64) {
+    if i >= s.tiles.len() { return }
+    let _ = s.tiles.remove(i) ?? return
+    if s.ear == i + 1 { s.listen_to(0) } else if s.ear > i + 1 { s.ear -= 1 }
+}
+
+/// Where picture `k` of `n` goes: halves, one large with two beside it, or quarters.
+pub fn tile_rect(n: u64, k: u64, w: f32, h: f32) -> ui.Rect {
+    let gap: f32 = 4.0
+    let half = std.f32.floor((w - gap) / 2.0)
+    let low = std.f32.floor((h - gap) / 2.0)
+    match n {
+        0 | 1 => ui.Rect { x: 0.0, y: 0.0, w, h }
+        2 => ui.Rect { x: k.to_f32() * (half + gap), y: 0.0, w: half, h }
+        3 => {
+            let big = std.f32.floor((w - gap) * 2.0 / 3.0)
+            if k == 0 { ui.Rect { x: 0.0, y: 0.0, w: big, h } } else { ui.Rect { x: big + gap, y: (k - 1).to_f32() * (low + gap), w: w - big - gap, h: low } }
+        }
+        _ => ui.Rect { x: (k % 2).to_f32() * (half + gap), y: (k / 2).to_f32() * (low + gap), w: half, h: low }
+    }
+}
+
+/// Whether the picture's colours light up the black around it.
+pub fn State.glows(s: State) -> bool { s.cfg.ambient && s.full && !s.float && s.tiles.is_empty() && s.aspect != 3 }
+
+/// Where the main picture goes in a window of `w` by `h`. With the glow on it is given only the room
+/// it fills, and otherwise the black bars are part of it.
+pub fn State.picture(s: State, w: f32, h: f32) -> ui.Rect {
+    let all = ui.Rect { x: 0.0, y: 0.0, w, h }
+    if !s.glows() || s.video_w == 0 || s.video_h == 0 || h < 1.0 { return all }
+    let shape = match s.aspect { 1 => 16.0 / 9.0, 2 => 4.0 / 3.0, _ => s.video_w.to_f32() / s.video_h.to_f32() }
+    let fw = std.num.min(std.f32.round(h * shape), w)
+    let fh = std.num.min(std.f32.round(w / shape), h)
+    if w - fw < 3.0 && h - fh < 3.0 { return all }
+    ui.Rect { x: std.f32.floor((w - fw) / 2.0), y: std.f32.floor((h - fh) / 2.0), w: fw, h: fh }
+}
+
+// --- The small window ---
+
+pub fn State.unfloat(mut s: State) {
+    s.float = false
+    s.todo.push(.Float { on: false })
+}
+
+// --- Films and series lists ---
+
+pub fn State.want_titles(mut s: State) {
+    if !s.is_xtream() { return }
+    for k in 0..2u64 {
+        if s.vod_at[k] == 1 || s.vod_at[k] == 2 { continue }
+        s.vod_at[k] = 1
+        if s.source_now() is .Some(source) { s.todo.push(.Job(.Titles { source, series: k == 1, fresh: s.renew })) }
+    }
+}
+
+pub fn State.take_titles(mut s: State, series: bool, move shelf: bloodlive.vod.Shelf, why: str) {
+    shelf.tidy(s.cfg.tidy)
+    let k: u64 = if series { 1 } else { 0 }
+    s.vod_at[k] = if shelf.titles.is_empty() { 3 } else { 2 }
+    if series { s.shows = move shelf } else { s.films = move shelf }
+    if !why.is_empty() { s.vod_why = why.clone() }
+    s.fill_posters()
+    if s.finding { s.search() }
+}
+
+/// Whether a film or series category is hidden.
+pub fn State.cat_hidden(s: State, series: bool, g: u64) -> bool {
+    let name = if series { s.shows.groups[g].name.clone() } else { s.films.groups[g].name.clone() }
+    s.cfg.hidden.contains(s.cat_key(if series { 2 } else { 1 }, name))
+}
+
+pub fn State.fill_posters(mut s: State) {
+    s.posters.clear()
+    let groups = if s.series { s.shows.groups.len() } else { s.films.groups.len() }
+    let off: Vec<bool> = []
+    for g in 0..groups { off.push(s.cat_hidden(s.series, g)) }
+    let n = if s.series { s.shows.titles.len() } else { s.films.titles.len() }
+    for i in 0..n {
+        let g = if s.series { s.shows.titles[i].group } else { s.films.titles[i].group }
+        if s.cat is .Some(only) { if g == only { s.posters.push(i) } } else if !off[g] { s.posters.push(i) }
+    }
+}
+
+// --- Search ---
+
+pub fn State.hit_msg(s: State, h: Hit) -> Msg {
+    match h {
+        .Channel(ix) => .Play(ix)
+        .Show { ix, at } => .Open(.Show { ix, at })
+        .Film(i) => .Open(.Film(i))
+        .Series(i) => .Open(.Series(i))
+    }
+}
+
+/// Results for one kind stop here, so one long list never hides the others.
+priv const EACH: u64 = 40
+
+pub fn State.search(mut s: State) {
+    s.hits.clear()
+    s.cursor = 0
+    let q = bloodlive.text.lower(s.query.trim())
+    if q.is_empty() {
+        for ix in s.recents { if s.hits.len() < 8 { s.hits.push(.Channel(ix)) } }
+        return
+    }
+    let few: u64 = if s.filter == 0 { 12 } else { EACH }
+    if s.filter < 2 {
+        // Names that start with the query come first.
+        let n: u64 = 0
+        for pass in 0..2u64 {
+            for ix in 0..s.lib.channels.len() {
+                if n >= few * 2 { break }
+                if s.is_hidden(ix) { continue }
+                let name = bloodlive.text.lower(s.lib.channels[ix].name)
+                let head = name.starts_with(q)
+                if (pass == 0 && head) || (pass == 1 && !head && bloodlive.text.has(name, q)) { s.hits.push(.Channel(ix)); n += 1 }
+            }
+        }
+    }
+    // One letter matches nearly every programme and film, and says nothing.
+    if q.len() < 2 { return }
+    if s.filter == 0 || s.filter == 2 { s.search_guide(q, few) }
+    if s.filter == 0 || s.filter == 3 {
+        let n: u64 = 0
+        for i in 0..s.films.titles.len() { if n < few && bloodlive.text.has(s.films.titles[i].name, q) { s.hits.push(.Film(i)); n += 1 } }
+        n = 0
+        for i in 0..s.shows.titles.len() { if n < few && bloodlive.text.has(s.shows.titles[i].name, q) { s.hits.push(.Series(i)); n += 1 } }
+    }
+}
+
+/// Programmes on now or later, soonest first, then those that can still be watched from the archive.
+priv fn State.search_guide(mut s: State, q: str, few: u64) {
+    let found: Vec<(i64, u64, u64)> = []
+    for ix in s.guided {
+        let .Some(lane) = s.lanes[ix] else { continue }
+        for at in 0..s.guide.lanes[lane].len() {
+            let p = s.guide.lanes[lane][at]
+            if !bloodlive.text.has(p.title, q) { continue }
+            let past = p.stop <= s.now
+            if past && (s.lib.channels[ix].days == 0 || p.start < s.now - s.lib.channels[ix].days.to_i64() * 86400) { continue }
+            // Past ones go after everything to come, the latest first.
+            found.push((if past { 0x7FFF_FFFF_FFFF - p.start } else { p.start }, ix, at))
+        }
+        if found.len() > 5000 { break }
+    }
+    found.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+    for i in 0..std.num.min(few, found.len()) { s.hits.push(.Show { ix: found[i].1, at: found[i].2 }) }
+}
+
+// --- Dates ---
+
+const DAYS: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// "Today", "Tomorrow", "Yesterday", or "Mon 4 Jan".
+pub fn State.day(s: State, at: i64) -> str {
+    let there = (at + s.zone) / 86400
+    match there - (s.now + s.zone) / 86400 {
+        0 => return "Today"
+        1 => return "Tomorrow"
+        -1 => return "Yesterday"
+        _ => {}
+    }
+    s.date(at)
+}
+
+pub fn State.date(s: State, at: i64) -> str {
+    let p = bloodlive.catchup.parts(at + s.zone)
+    "${DAYS[(((at + s.zone) / 86400 + 4) % 7).to_u64()]} ${p.d} ${MONTHS[(p.m - 1).to_u64()]}"
+}
+
+/// "1:02:07" or "4:09".
+pub fn length_text(seconds: f64) -> str {
+    let n = std.num.max(seconds, 0.0).to_i64()
+    let ss = bloodlive.catchup.two(n % 60)
+    if n >= 3600 { "${n / 3600}:${bloodlive.catchup.two(n / 60 % 60)}:$ss" } else { "${n / 60}:$ss" }
+}
+
+/// "1 h 42 min".
+pub fn minutes_text(seconds: i64) -> str {
+    let m = (seconds + 30) / 60
+    if m >= 60 { if m % 60 == 0 { "${m / 60} h" } else { "${m / 60} h ${m % 60} min" } } else { "$m min" }
+}
+
+/// "3.4 GB".
+pub fn size_text(bytes: u64) -> str {
+    if bytes >= 1_000_000_000 { let t = bytes / 100_000_000; "${t / 10}.${t % 10} GB" } else if bytes >= 1_000_000 { "${bytes / 1_000_000} MB" } else { "${bytes / 1000} KB" }
+}
+
+/// Days until the subscription ends, when the provider says.
+pub fn State.days_left(s: State) -> Option<i64> {
+    let .Some(a) = s.account else { return .None }
+    if a.ends <= 0 { return .None }
+    .Some(if a.ends <= s.now { -1 } else { (a.ends - s.now) / 86400 })
+}
+
+// --- Settings with a number ---
+
+pub fn State.knob(s: State, k: Knob) -> u64 {
+    let on: fn(bool) -> u64 = { b => if b { 1 } else { 0 } }
+    let c = s.cfg
+    match k {
+        .Tidy => on(c.tidy), .Level => on(c.level), .Smooth => on(c.smooth), .Sharpen => c.sharpen, .Ambient => on(c.ambient), .Rewind => c.rewind, .Days => c.guide_days
+        .SubSize => c.sub_size, .SubInk => c.sub_ink, .SubLift => c.sub_lift, .SubPlate => on(c.sub_plate), .Lead => c.lead, .Trail => c.trail
+        .Resume => on(c.resume), .Startup => on(c.startup), .Updates => on(c.updates), .Remind => on(c.remind), .Guard => on(c.guard), .Software => on(c.software)
+    }
+}
+
+priv fn State.turn(mut s: State, k: Knob, v: u64) {
+    let on = v != 0
+    match k {
+        .Tidy => {
+            s.cfg.tidy = on
+            s.lib.tidy(on)
+            s.films.tidy(on)
+            s.shows.tidy(on)
+        }
+        .Level => s.cfg.level = on
+        .Smooth => s.cfg.smooth = on
+        .Sharpen => s.cfg.sharpen = v
+        .Ambient => s.cfg.ambient = on
+        .Rewind => { s.cfg.rewind = v; if s.current.is_some() { s.say("This takes effect on the next channel you open.") } }
+        .Days => { s.cfg.guide_days = v; if s.lib.channels.len() > 0 { s.guide_loading = true; s.todo.push(.Load { fresh: false }) } }
+        .SubSize => s.cfg.sub_size = v
+        .SubInk => s.cfg.sub_ink = v
+        .SubLift => s.cfg.sub_lift = v
+        .SubPlate => s.cfg.sub_plate = on
+        .Lead => s.cfg.lead = v
+        .Trail => s.cfg.trail = v
+        .Resume => s.cfg.resume = on
+        .Startup => { s.cfg.startup = on; s.todo.push(.Job(.Startup { on })) }
+        .Updates => s.cfg.updates = on
+        .Remind => s.cfg.remind = on
+        .Guard => s.cfg.guard = on
+        .Software => s.cfg.software = on
+    }
+    s.todo.push(.Dress)
+    s.todo.push(.Save)
+}
+
+// --- Messages ---
+
+/// The channel whose sound is moved: the one being watched.
+pub fn State.air_url(s: State) -> str {
+    if s.current is .Some(ix) { return s.lib.channels[ix].url.clone() }
+    if s.clip is .Some(c) { if c.kind == .Past { c.channel.clone() } else { c.url.clone() } } else { "" }
+}
+
+/// The messages about playback, recording, films and upkeep.
+pub fn State.act(mut s: State, move msg: Msg) {
+    match move msg {
+        .Knob(k, v) => s.turn(k, v)
+        .Tab(t) => { s.tab = t; s.since = s.t - 0.2; s.hot = ui.Rect.zero() }
+
+        .Scrub(x) => s.scrub = x
+        .Seek(x) => if s.can_seek() {
+            s.scrub = -1.0
+            let (a, b) = s.span()
+            s.seek(a + (b - a) * bloodlive.fx.clamp(x).to_f64())
+        }
+        .Jump(by) => if s.can_seek() { s.seek(s.reach.pos + by.to_f64()) }
+        .GoLive => if s.current.is_some() {
+            s.slow_until = 0.0
+            if s.speed != SPEED_1 { s.pace(SPEED_1) }
+            s.unpause()
+            if s.can_seek() { s.seek(s.live_edge()) }
+        } else if s.clip is .Some(c) {
+            if c.kind == .Past { if s.by_url.lookup(c.channel) is .Some(ix) { s.tune(ix) } }
+        }
+        .Speed(k) => { s.menu = .None; s.slow_until = 0.0; s.pace(k) }
+        .Replay(slow) => if s.can_seek() {
+            let here = s.reach.pos
+            s.seek(here - JUMP.to_f64())
+            s.unpause()
+            if slow { s.pace(1); s.slow_until = here } else if s.speed != SPEED_1 { s.slow_until = 0.0; s.pace(SPEED_1) }
+        }
+        .Delay(ms) => {
+            let url = s.air_url()
+            if url.is_empty() { return }
+            let v = std.num.clamp(ms, -2000, 2000)
+            s.cfg.set_delay(url, v)
+            s.todo.push(.Set { name: "audio-delay", value: bloodlive.player.seconds(v) })
+            s.todo.push(.Save)
+        }
+        .Carry => s.todo.push(.Carry)
+        .Stats => s.stats = !s.stats
+
+        .Wall => if s.current.is_some() {
+            let open = s.panel && s.adding
+            s.panel = !open
+            s.adding = !open
+            s.menu = .None
+            s.row = 0
+        }
+        .Tile(ix) => s.toggle_tile(ix)
+        .Ear(k) => s.listen_to(k)
+        .DropTile(i) => s.drop_tile(i)
+        .Solo(k) => {
+            // The picture that was clicked fills the window.
+            if k > 0 && k <= s.tiles.len() { let ix = s.tiles[k - 1].ix; s.close_tiles(); s.tune(ix) } else { s.close_tiles() }
+            s.adding = false
+            s.panel = false
+        }
+
+        .Record => s.record_now()
+        .Book { ix, at } => s.book(ix, at)
+        .Every { ix, at } => s.every(ix, at)
+        .Unbook(i) => s.unbook(i)
+        .Unrule(i) => s.unrule(i)
+        .StopRec(i) => s.stop_rec(i)
+        .PlayTape(i) => if i < s.tapes.len() {
+            let t = s.tapes[i]
+            let c = Clip { kind: .File, id: t.path.clone(), title: t.name.clone(), sub: "Recording, ${s.day(t.at)}", url: t.path.clone() }
+            s.start_clip(move c)
+        }
+        .EraseTape(i) => if i < s.tapes.len() {
+            // The first press asks, the second one does it.
+            let path = s.tapes[i].path.clone()
+            if s.erasing != path { s.erasing = path } else {
+                s.erasing = ""
+                if s.clip is .Some(c) { if c.id == path { s.hush() } }
+                let dir = s.cfg.record_dir.clone()
+                s.todo.push(.Job(.Erase { path, dir }))
+            }
+        } else { s.erasing = "" }
+        .OpenTapes => { let what = s.cfg.record_dir.clone(); s.todo.push(.Job(.Reveal { what })) }
+        .Choose(use_for) => {
+            let title = if use_for == "sync" { "Choose a folder your computers share" } else { "Choose a folder for recordings" }
+            s.todo.push(.Job(.Folder { title, use_for }))
+        }
+
+        .Open(sheet) => {
+            s.finding = false
+            s.sheet = sheet
+            s.season = 0
+            s.want_detail(sheet)
+        }
+        .CloseSheet => s.sheet = .None
+        .PlayPast { ix, at } => if s.may_leave(.PlayPast { ix, at }) && s.may_open(if s.streaming() { 0 } else { 1 }, .PlayPast { ix, at }) { s.play_past(ix, at) }
+        .PlayFilm { ix, over } => if s.may_leave(.PlayFilm { ix, over }) && s.may_open(if s.streaming() { 0 } else { 1 }, .PlayFilm { ix, over }) { s.play_film(ix, over) }
+        .PlayEpisode { at, over } => if s.may_leave(.PlayEpisode { at, over }) && s.may_open(if s.streaming() { 0 } else { 1 }, .PlayEpisode { at, over }) { s.play_episode(at, over) }
+        .Continue(i) => if s.may_leave(.Continue(i)) && s.may_open(if s.streaming() { 0 } else { 1 }, .Continue(i)) { s.go_on(i) }
+        .Forget(i) => if i < s.seen.list.len() { let _ = s.seen.list.remove(i) ?? return; s.todo.push(.Seen) }
+        .Season(n) => s.season = n
+        .Series(on) => { s.series = on; s.cat = .None; s.editing = false; s.since = s.t; s.demand_row = 0; s.fill_posters() }
+        .Cat(c) => { s.cat = c; s.demand_row = 0; s.since = s.t; s.fill_posters() }
+        .Filter(k) => { s.filter = k; s.search() }
+
+        .EditCats => s.editing = !s.editing
+        .HideCat { kind, g } => s.hide(kind, .Some(g), .None)
+        .HideAll { kind, on } => s.hide(kind, .None, .Some(on))
+
+        .LookNow => { s.updating = 1; s.todo.push(.Job(.Look { url: "" })) }
+        .Install => if s.newest is .Some(r) {
+            s.updating = 2
+            let release = bloodlive.update.Release { version: r.version.clone(), notes: "", file: r.file.clone(), url: r.url.clone(), sums: r.sums.clone() }
+            s.todo.push(.Job(.Install { release }))
+        }
+        .Restart => { s.restart = true; s.leaving = true }
+        .Quit => s.leaving = true
+        .SyncJoin => { let dir = s.cfg.sync_dir.clone(); s.todo.push(.Job(.SyncIn { dir, since: 0 })) }
+        .Notes => s.notes = !s.notes
+        .Backup => { let b = s.backup(); s.todo.push(.Job(.Backup { b })) }
+        .Restore => s.todo.push(.Job(.Restore))
+        .SyncOff => { s.cfg.sync_dir = ""; s.cfg.synced = 0; s.todo.push(.Save) }
+        _ => {}
+    }
+}
+
+pub fn State.backup(s: State) -> bloodlive.store.Backup {
+    bloodlive.store.Backup { version: VERSION.clone(), made: s.now, config: s.cfg.clone(), seen: s.seen.clone() }
+}
+
+/// Puts a backup's settings in place of these. Returns whether the channels must be loaded again.
+pub fn State.restore(mut s: State, move b: bloodlive.store.Backup, shared: bool) {
+    let was = s.source_now()
+    let bloodlive.store.Backup { app: _, version: _, made, config, seen } = move b
+    s.cfg = bloodlive.store.adopt(s.cfg, move config)
+    s.seen = move seen
+    if shared { s.cfg.synced = made }
+    if s.cfg.source(s.cfg.active).is_none() && s.cfg.sources.len() > 0 { s.cfg.active = s.cfg.sources[0].id }
+    s.todo.push(.Save)
+    s.todo.push(.Seen)
+    s.todo.push(.Dress)
+    if s.source_now() != was {
+        s.new_source()
+        s.loading = s.cfg.sources.len() > 0
+        if s.loading { s.todo.push(.Load { fresh: false }) }
+        if s.page == .Welcome && s.loading { s.go(.Home) }
+    } else {
+        s.lib.tidy(s.cfg.tidy)
+        s.sort_out()
+        s.sort_shelves()
+        s.sort_guided()
+        s.fill()
+        s.fill_posters()
+    }
+    s.say(if shared { "Settings from your other computer are in." } else { "The backup is in place." })
+}
+
+priv fn State.want_detail(mut s: State, sheet: Sheet) {
+    let (series, id): (bool, str) = match sheet {
+        .Film(i) => (false, s.films.titles[i].id.clone())
+        .Series(i) => (true, s.shows.titles[i].id.clone())
+        _ => return
+    }
+    if s.detail is .Some(d) { if d.id == id { return } }
+    s.detail = .None
+    if s.source_now() is .Some(source) { s.todo.push(.Job(.Detail { source, series, id })) }
+}
+
+/// The id of the film or series the open sheet is about.
+pub fn State.sheet_id(s: State) -> str {
+    match s.sheet { .Film(i) => s.films.titles[i].id.clone(), .Series(i) => s.shows.titles[i].id.clone(), _ => "" }
+}
+
+/// The season to open first: the one watched last, or the first.
+pub fn State.season_to_show(s: State) -> u64 {
+    let .Some(d) = s.detail else { return 0 }
+    for x in s.seen.list {
+        if x.kind != "episode" || x.show != d.id { continue }
+        for e in d.episodes { if e.id == x.id { return e.season } }
+    }
+    if d.seasons.len() > 0 { d.seasons[0] } else { 0 }
+}

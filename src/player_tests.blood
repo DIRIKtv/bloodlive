@@ -4,3 +4,7 @@ test "a stream address stays one argument" {
     assert load_command("http://a/b?x=1&y=2") == "raw loadfile \"http://a/b?x=1&y=2\" replace"
     assert load_command("http://a/\"; quit\\\n") == "raw loadfile \"http://a/\\\"; quit\\\\\" replace"
 }
+
+test "milliseconds are written as mpv's seconds" {
+    assert seconds(0) == "0.000" && seconds(1500) == "1.500" && seconds(-50) == "-0.050" && seconds(-2007) == "-2.007"
+}

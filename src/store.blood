@@ -130,13 +130,15 @@ priv fn front(list: Vec<str>, item: str, most: u64) -> Vec<str> {
 }
 
 /// The app's own folders. `BLOODLIVE_HOME` moves both, for tests and portable installs.
-pub struct Dirs { pub config: str, pub cache: str }
+pub struct Dirs { pub config: str, pub cache: str, pub tapes: str }
 
 pub fn dirs() -> Dirs needs { std.sys.Env } {
     if std.sys.Env.var("BLOODLIVE_HOME") is .Some(home) {
-        if !home.is_empty() { return Dirs { config: home.clone(), cache: std.path.join(home, "cache") } }
+        if !home.is_empty() { return Dirs { config: home.clone(), cache: std.path.join(home, "cache"), tapes: std.path.join(home, "recordings") } }
     }
+    let home = std.sys.home_dir() ?? "."
     Dirs {
+        tapes: std.path.join(home, if std.os.target() is .MacOs { "Movies/BloodLive" } else { "Videos/BloodLive" })
         config: std.path.join(std.sys.config_dir() ?? ".", "BloodLive")
         cache: std.path.join(std.sys.cache_dir() ?? ".", "BloodLive/cache")
     }
@@ -156,7 +158,7 @@ pub fn sweep(d: Dirs, now_ns: i64) needs { std.sys.Fs } {
     for dir in [d.cache.clone(), std.path.join(d.cache, "logos")] {
         let .Ok(files) = try std.sys.Fs.list(dir) else { continue }
         for f in files {
-            if !f.name.ends_with(".part") { continue }
+            if !f.name.ends_with(".part") && !f.name.starts_with("answer-") && !f.name.starts_with("update-") { continue }
             let path = std.path.join(dir, f.name)
             let .Ok(st) = try std.sys.Fs.stat(path) else { continue }
             if now_ns - st.modified.ns > 3_600_000_000_000 { let _ = try std.sys.Fs.remove(path) }

@@ -1,0 +1,163 @@
+/// Recording now, recording later, and recording every time.
+namespace bloodlive
+
+/// The recording of `url` being made, if there is one.
+pub fn State.recording(s: State, url: str) -> Option<u64> {
+    for i in 0..s.recs.len() { if s.recs[i].url == url { return .Some(i) } }
+    .None
+}
+
+/// Starts or stops recording the channel on the screen.
+pub fn State.record_now(mut s: State) {
+    let .Some(ix) = s.current else {
+        s.say("Only live channels can be recorded.")
+        return
+    }
+    let url = s.lib.channels[ix].url.clone()
+    if s.recording(url) is .Some(i) { s.stop_rec(i); return }
+    let title = if s.playing_now(ix) is .Some(p) { p.title.clone() } else { "" }
+    s.start_rec(ix, "now|$url", title, 0)
+}
+
+/// Starts a recording of channel `ix`. When the provider has no stream to spare and the channel is
+/// already on the screen, that picture's own stream is written down instead.
+pub fn State.start_rec(mut s: State, ix: u64, key: str, title: str, stop: i64) {
+    if !s.has_player { s.say("Recording needs libmpv, which is not installed."); return }
+    if s.room > 0 && s.room < 1_000_000_000 { s.say("There is less than 1 GB free, so nothing was recorded."); return }
+    let c = s.lib.channels[ix]
+    let on_screen = if s.current is .Some(k) { k == ix && s.phase == .Playing } else { false }
+    let fits = s.room_for(1)
+    s.recs.push(Rec {
+        key: key.clone(), url: c.url.clone(), channel: c.name.clone(), title: title.clone(), agent: c.agent.clone(), referer: c.referer.clone()
+        started: s.now, stop, base: std.path.join(s.cfg.record_dir, bloodlive.schedule.file_name(c.name, title, s.now + s.zone)), inline: on_screen && !fits
+    })
+    let what = if title.is_empty() { c.name.clone() } else { title.clone() }
+    if !fits && !on_screen { s.say("Recording $what. Your provider may close another stream for it.") }
+    else if stop > 0 { s.say("Recording $what until ${s.clock(stop)}.") }
+    else { s.say("Recording $what. Press R again to stop.") }
+}
+
+/// Ends recording `i` and, when it was booked, takes the booking off the list.
+pub fn State.stop_rec(mut s: State, i: u64) {
+    if i >= s.recs.len() { return }
+    let r = s.recs.remove(i) ?? return
+    s.end_booking(r.key)
+    s.say("Saved ${if r.title.is_empty() { r.channel } else { r.title }} to Recordings.")
+    s.todo.push(.Save)
+}
+
+priv fn State.end_booking(mut s: State, key: str) {
+    for b in s.cfg.bookings {
+        // A rule would only put it back.
+        if b.key() == key && b.every && !s.cfg.skipped.contains(key) { s.cfg.skipped.push(key.clone()) }
+    }
+    s.cfg.bookings.retain { b => b.key() != key }
+}
+
+/// Whether the programme at `at` is booked.
+pub fn State.booked(s: State, ix: u64, at: u64) -> Option<u64> {
+    let .Some(p) = s.show_at(ix, at) else { return .None }
+    bloodlive.schedule.booked(s.cfg.bookings, s.lib.channels[ix].url, p.start)
+}
+
+/// The rule that covers the programme at `at`.
+pub fn State.ruled(s: State, ix: u64, at: u64) -> Option<u64> {
+    let .Some(p) = s.show_at(ix, at) else { return .None }
+    for i in 0..s.cfg.rules.len() { if s.cfg.rules[i].url == s.lib.channels[ix].url && bloodlive.schedule.same_title(s.cfg.rules[i].title, p.title) { return .Some(i) } }
+    .None
+}
+
+pub fn State.book(mut s: State, ix: u64, at: u64) {
+    if s.booked(ix, at) is .Some(i) { s.unbook(i); return }
+    let .Some(p) = s.show_at(ix, at) else { return }
+    if p.stop <= s.now { return }
+    let c = s.lib.channels[ix]
+    let b = bloodlive.schedule.Booking { url: c.url.clone(), channel: c.name.clone(), title: p.title.clone(), start: p.start, stop: p.stop }
+    let key = b.key()
+    let later = p.start > s.now
+    let title = p.title.clone()
+    let when = "${s.day(p.start)} at ${s.clock(p.start)}"
+    s.cfg.skipped.retain { k => k != key }
+    s.cfg.bookings.push(move b)
+    bloodlive.schedule.sort(mut s.cfg.bookings)
+    if later { s.say("$title will be recorded, $when.") }
+    s.todo.push(.Save)
+}
+
+/// Records every showing of a title on its channel, or stops doing so.
+pub fn State.every(mut s: State, ix: u64, at: u64) {
+    if s.ruled(ix, at) is .Some(i) { s.unrule(i); return }
+    let .Some(p) = s.show_at(ix, at) else { return }
+    let c = s.lib.channels[ix]
+    let title = p.title.clone()
+    let url = c.url.clone()
+    s.cfg.rules.push(bloodlive.schedule.Rule { url: url.clone(), channel: c.name.clone(), title: title.clone() })
+    // Showings taken off the list before are wanted again.
+    let lane = s.lanes[ix] ?? return
+    for q in s.guide.lanes[lane] {
+        if !bloodlive.schedule.same_title(q.title, title) { continue }
+        let key = bloodlive.schedule.key(url, q.start)
+        s.cfg.skipped.retain { k => k != key }
+    }
+    let n = bloodlive.schedule.expand(mut s.cfg.bookings, s.cfg.rules, s.cfg.skipped, s.lib, s.guide, s.by_url, s.now)
+    s.say(if n == 1 { "$title will be recorded every time. 1 showing is in the guide now." } else { "$title will be recorded every time. $n showings are in the guide now." })
+    s.todo.push(.Save)
+}
+
+pub fn State.unbook(mut s: State, i: u64) {
+    if i >= s.cfg.bookings.len() { return }
+    let key = s.cfg.bookings[i].key()
+    for k in 0..s.recs.len() { if s.recs[k].key == key { s.stop_rec(k); return } }
+    s.end_booking(key)
+    s.todo.push(.Save)
+}
+
+/// Drops a rule and the showings it booked.
+pub fn State.unrule(mut s: State, i: u64) {
+    if i >= s.cfg.rules.len() { return }
+    let r = s.cfg.rules.remove(i) ?? return
+    let busy: Vec<str> = []
+    for x in s.recs { busy.push(x.key.clone()) }
+    s.cfg.bookings.retain { b => !(b.every && b.url == r.url && bloodlive.schedule.same_title(b.title, r.title)) || busy.contains(b.key()) }
+    s.todo.push(.Save)
+}
+
+/// Starts what is due, ends what is over, and moves on to the next episode. Runs about once a second.
+pub fn State.keep_time(mut s: State) {
+    let i: u64 = 0
+    while i < s.recs.len() {
+        if s.recs[i].stop > 0 && s.now >= s.recs[i].stop { s.stop_rec(i) } else { i += 1 }
+    }
+    let lead = s.cfg.lead.to_i64() * 60
+    let trail = s.cfg.trail.to_i64() * 60
+    let gone: Vec<str> = []
+    let due: Vec<(u64, str, str, i64)> = []
+    for b in s.cfg.bookings {
+        let key = b.key()
+        if s.now >= b.stop + trail { gone.push(key); continue }
+        if !b.due(s.now, lead, trail) { continue }
+        let on = false
+        for r in s.recs { if r.key == key { on = true } }
+        if on { continue }
+        // The channel may be on a source that is not in use.
+        if s.by_url.lookup(b.url) is .Some(ix) { due.push((ix, key, b.title.clone(), b.stop + trail)) }
+    }
+    for d in due { s.start_rec(d.0, d.1, d.2, d.3) }
+    if gone.len() > 0 {
+        s.cfg.bookings.retain { b => !gone.contains(b.key()) }
+        // Skipped showings are only worth remembering while they are in the guide.
+        let old = s.now - 86400
+        s.cfg.skipped.retain { k => (k[0..(k.find("|") ?? 0)].parse_i64() ?? 0) > old }
+        s.todo.push(.Save)
+    }
+    if s.phase == .Ended && s.next_at > 0.0 && s.t >= s.next_at {
+        s.next_at = 0.0
+        if s.episode_after(1) is .Some(at) { let full = s.full; s.play_episode(at, false); s.full = full }
+    }
+}
+
+/// The player came to the end of a film, an episode or a recording.
+pub fn State.over(mut s: State) {
+    s.note_seen()
+    if s.episode_after(1).is_some() { s.next_at = s.t + 8.0 }
+}
