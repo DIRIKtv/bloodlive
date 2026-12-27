@@ -29,10 +29,13 @@ for name in sys.argv[1:]:
     digest = hashlib.sha256(pixels).hexdigest()
     ok = w >= 1280 and h >= 800 and colours > 40 and digest not in seen
     if path.stem == "home":
-        # Row filters leave the first row as plain pixels or differences; both vary only with a backdrop.
-        top = pixels[1:1 + w * 4]
-        edge = len({top[i:i + 4] for i in range(0, len(top), 64)})
-        if edge < 8:
+        top = bytearray(pixels[1:1 + w * 4])
+        # With nothing above it, a filtered first row stores differences from the pixel to the left.
+        if pixels[0] in (1, 3, 4):
+            for i in range(4, len(top)):
+                top[i] = (top[i] + (top[i - 4] >> (pixels[0] == 3))) & 255
+        edge = len({bytes(top[i:i + 4]) for i in range(0, len(top), 64)})
+        if edge < 20:
             print(f"{name}: no backdrop, {edge} shades along the top edge")
             ok = False
     print(f"{name}: {w}x{h}, {colours} colours sampled, {'ok' if ok else 'WRONG'}" + (f", same as {seen[digest]}" if digest in seen else ""))

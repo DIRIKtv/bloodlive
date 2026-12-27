@@ -156,6 +156,7 @@ priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, s
     let exe = bloodlive.native.exe_dir()
     let dirs = bloodlive.store.dirs()
     bloodlive.store.prepare(dirs)
+    bloodlive.store.sweep(dirs, std.time.wall_ns())
     let (wide, tall) = pair("--size", 1280, 800)
     let sh = ui.Window.open(wide, tall, "BloodLive", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() {

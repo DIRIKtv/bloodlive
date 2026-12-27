@@ -36,8 +36,9 @@ pub fn reason(code: u8) -> str {
     }
 }
 
-pub fn fetch(url: str, dest: str, limit: u64, seconds: u64) needs { std.sys.Process, std.sys.Fs } fails { Failed } {
-    let part = "$dest.part"
+pub fn fetch(url: str, dest: str, limit: u64, seconds: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    // A name of its own, so two downloads of one address never write to the same file.
+    let part = "$dest-${std.time.wall_ns()}.part"
     let cmd = std.sys.command("curl")
     cmd.args.push("--disable")
     cmd.args.push("--config")
@@ -58,6 +59,9 @@ pub fn fetch(url: str, dest: str, limit: u64, seconds: u64) needs { std.sys.Proc
         _ => { fail Failed { why: "The download was interrupted." } }
     }
     try { std.sys.Fs.rename(part, dest)? } catch {
-        _ => { fail Failed { why: "The download could not be saved." } }
+        _ => {
+            let _ = try std.sys.Fs.remove(part)
+            fail Failed { why: "The download could not be saved." }
+        }
     }
 }

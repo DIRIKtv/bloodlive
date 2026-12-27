@@ -32,6 +32,23 @@ test "a damaged file is set aside" {
     }
 }
 
+test "only old unfinished downloads are swept away" {
+    provide { std.sys.MemFs } {
+        let d = Dirs { config: "/c", cache: "/c/cache" }
+        prepare(d)
+        std.sys.write_text("/c/cache/list-1", "keep")?
+        std.sys.write_text("/c/cache/list-1-5.part", "cut")?
+        std.sys.write_text("/c/cache/logos/7-5.part", "cut")?
+        let at = std.sys.Fs.stat("/c/cache/list-1-5.part")?.modified.ns
+        sweep(d, at + 1_000_000_000)
+        assert std.sys.Fs.exists("/c/cache/list-1-5.part")?
+        sweep(d, at + 7_200_000_000_000)
+        assert !std.sys.Fs.exists("/c/cache/list-1-5.part")?
+        assert !std.sys.Fs.exists("/c/cache/logos/7-5.part")?
+        assert std.sys.Fs.exists("/c/cache/list-1")?
+    }
+}
+
 test "older files without newer settings still load" {
     provide { std.sys.MemFs } {
         let d = Dirs { config: "/c", cache: "/c/cache" }
