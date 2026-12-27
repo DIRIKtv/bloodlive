@@ -158,16 +158,9 @@ pub fn pick_folder(title: str) -> str needs { Sys, std.sys.Process } {
             let _ = Sys.i2(method(dialog, 9), dialog, 0x60)
             let _ = Sys.i2(method(dialog, 17), dialog, addr(mut name))
             let front = Sys.p0(find(open("user32.dll"), "GetForegroundWindow"))
-            let picked: str = ""
-            if Sys.i2(method(dialog, 3), dialog, front) >= 0 && Sys.i2(method(dialog, 20), dialog, addr(mut out)) >= 0 {
-                let item = get(out, 0)
-                if Sys.i3(method(item, 5), item, 0x8005_8000, addr(mut out)) >= 0 {
-                    let at = get(out, 0)
-                    picked = from_utf16(peek(at, 2048))
-                    Sys.v1(free, at)
-                }
-                let _ = Sys.i1(method(item, 2), item)
-            }
+            let shown = Sys.i2(method(dialog, 3), dialog, front)
+            let picked = if shown < 0 || Sys.i2(method(dialog, 20), dialog, addr(mut out)) < 0 { "" } else { path_of(get(out, 0)) }
+            hold(out)
             let _ = Sys.i1(method(dialog, 2), dialog)
             hold(name)
             picked
@@ -178,6 +171,19 @@ pub fn pick_folder(title: str) -> str needs { Sys, std.sys.Process } {
         }
         _ => ask("osascript", ["-e", "POSIX path of (choose folder with prompt \"$title\")"]) ?? ""
     }
+}
+
+/// Where a picked item is on disk. Lets go of the item.
+priv fn path_of(item: u64) -> str needs { Sys } {
+    let out: Vec<u8> = Vec.filled<u8>(8, 0u8)
+    let named = Sys.i3(method(item, 5), item, 0x8005_8000, addr(mut out))
+    let at = if named < 0 { 0 } else { get(out, 0) }
+    hold(out)
+    let _ = Sys.i1(method(item, 2), item)
+    if at == 0 { return "" }
+    let path = from_utf16(peek(at, 2048))
+    Sys.v1(find(open("ole32.dll"), "CoTaskMemFree"), at)
+    path
 }
 
 /// The `n`th method of a COM object.
