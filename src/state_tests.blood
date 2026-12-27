@@ -1,0 +1,54 @@
+namespace bloodlive
+
+priv fn sample() -> State {
+    let s = State { cfg: bloodlive.store.Config {}, sky: ui.ImageId.none(), video: ui.ImageId.none() }
+    let list = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Evening News\nhttp://tv.example/1\n#EXTINF:-1 group-title=\"News\",News One\nhttp://tv.example/2\n#EXTINF:-1 group-title=\"Kids\",Tiny Orbit\nhttp://tv.example/3\n"
+    s.cfg.favorites.push("http://tv.example/3")
+    s.cfg.recents.push("http://gone.example/9")
+    s.cfg.recents.push("http://tv.example/2")
+    s.take_library(bloodlive.m3u.parse(list))
+    s
+}
+
+test "a new list fills the shelves and forgets channels that are gone" {
+    let s = sample()
+    assert s.shown.len() == 3
+    assert s.favorites.len() == 1 && s.favorites[0] == 2
+    assert s.recents.len() == 1 && s.recents[0] == 1
+    assert s.lib.groups[s.top[0]].name == "News"
+}
+
+test "the channel being watched is found again after a refresh" {
+    let s = sample()
+    s.current = .Some(1)
+    s.take_library(bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1,News One\nhttp://tv.example/2\n"))
+    assert s.current == .Some(0)
+    s.take_library(bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1,Other\nhttp://tv.example/7\n"))
+    assert s.current.is_none()
+}
+
+test "search puts names that start with the query first" {
+    let s = sample()
+    s.query = "NEWS"
+    s.search()
+    assert s.hits.len() == 2
+    assert s.hits[0] == 1 && s.hits[1] == 0
+    s.query = "zzz"
+    s.search()
+    assert s.hits.is_empty()
+}
+
+test "a source's host is shown without its login" {
+    assert host_name("http://user:secret@tv.example.com:8080/get.php?password=x") == "tv.example.com"
+    assert host_name("https://tv.example.com") == "tv.example.com"
+    assert file_name("C:\\lists\\home.m3u") == "home.m3u"
+    assert file_name("/home/me/home.m3u") == "home.m3u"
+}
+
+test "clock times follow the viewer's zone" {
+    let s = sample()
+    s.zone = -21600
+    assert s.clock(1766836800) == "06:00"
+    s.zone = 19800
+    assert s.clock(1766836800) == "17:30"
+}
