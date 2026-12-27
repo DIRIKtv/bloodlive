@@ -1,0 +1,262 @@
+/// Live playback through libmpv, loaded at run time. Frames are drawn by mpv's software renderer
+/// into memory this module owns, and the window shows them as an ordinary picture, so controls
+/// can sit on top on every system.
+namespace bloodlive.player
+
+@derive(Copy)
+priv struct Api {
+    create: u64, init: u64, set_opt: u64, set: u64, get: u64, get_text: u64, cmd: u64, wait: u64, free: u64, destroy: u64
+    rc_new: u64, rc_update: u64, rc_render: u64, rc_free: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Idle, Opening, Playing, Failed }
+
+pub struct Track { pub id: str, pub kind: str, pub label: str, pub on: bool }
+
+pub struct Player {
+    priv api: Api
+    priv h: u64
+    priv ctx: u64
+    /// Parameter block for mpv's render calls; its address must not move.
+    priv mem: Vec<u8>
+    priv px: Vec<u8>
+    priv off: u64 = 0
+    pub w: u64 = 0
+    pub h_px: u64 = 0
+    pub phase: Phase = .Idle
+    pub why: str = ""
+    /// Paused by the network rather than the viewer.
+    pub stalled: bool = false
+    pub paused: bool = false
+    pub video_w: u64 = 0
+    pub video_h: u64 = 0
+    pub fps: f64 = 0.0
+    pub buffered: f64 = 0.0
+    pub codec: str = ""
+    pub tracks: Vec<Track> = []
+}
+
+/// Where libmpv may be: beside the app first, then wherever the system keeps it.
+pub fn places(dir: str) -> Vec<str> {
+    match std.os.target() {
+        .Windows => ["$dir\\libmpv-2.dll", "$dir\\mpv-2.dll", "libmpv-2.dll"]
+        .Linux => ["$dir/lib/libmpv.so.2", "libmpv.so.2", "libmpv.so.1", "libmpv.so"]
+        _ => ["$dir/../Frameworks/libmpv.2.dylib", "$dir/libmpv.2.dylib", "/opt/homebrew/lib/libmpv.2.dylib", "/usr/local/lib/libmpv.2.dylib", "libmpv.2.dylib"]
+    }
+}
+
+/// A player that ignores every request, for when there is no usable libmpv.
+priv fn silent() -> Player {
+    let none = Api { create: 0, init: 0, set_opt: 0, set: 0, get: 0, get_text: 0, cmd: 0, wait: 0, free: 0, destroy: 0, rc_new: 0, rc_update: 0, rc_render: 0, rc_free: 0 }
+    Player { api: none, h: 0, ctx: 0, mem: [], px: [] }
+}
+
+/// Whether libmpv was found and started.
+pub fn Player.ready(p: Player) -> bool { p.h != 0 }
+
+/// Starts libmpv. When it is missing or too old the player is not `ready`.
+pub fn open(dir: str, software: bool) -> Player needs { bloodlive.native.Sys } {
+    let m: u64 = 0
+    for p in places(dir) {
+        m = bloodlive.native.open(p)
+        if m != 0 { break }
+    }
+    if m == 0 { return silent() }
+    let api = Api {
+        create: bloodlive.native.find(m, "mpv_create"), init: bloodlive.native.find(m, "mpv_initialize")
+        set_opt: bloodlive.native.find(m, "mpv_set_option_string"), set: bloodlive.native.find(m, "mpv_set_property_string")
+        get: bloodlive.native.find(m, "mpv_get_property"), get_text: bloodlive.native.find(m, "mpv_get_property_string")
+        cmd: bloodlive.native.find(m, "mpv_command_string"), wait: bloodlive.native.find(m, "mpv_wait_event")
+        free: bloodlive.native.find(m, "mpv_free"), destroy: bloodlive.native.find(m, "mpv_terminate_destroy")
+        rc_new: bloodlive.native.find(m, "mpv_render_context_create"), rc_update: bloodlive.native.find(m, "mpv_render_context_update")
+        rc_render: bloodlive.native.find(m, "mpv_render_context_render"), rc_free: bloodlive.native.find(m, "mpv_render_context_free")
+    }
+    if api.create == 0 || api.rc_new == 0 || api.rc_render == 0 || api.destroy == 0 { return silent() }
+    let h = bloodlive.native.Sys.p0(api.create)
+    if h == 0 { return silent() }
+    let opts = [
+        "vo=libmpv", "terminal=no", "config=no", "load-scripts=no", "ytdl=no", "osc=no"
+        "input-default-bindings=no", "keep-open=no", "idle=yes", "audio-client-name=BloodLive"
+        "cache=yes", "demuxer-max-bytes=64MiB", "demuxer-max-back-bytes=16MiB", "cache-pause-initial=no"
+        "network-timeout=20", "sws-fast=yes", "sub-auto=no"
+    ]
+    for o in opts { set_opt(api, h, o) }
+    set_opt(api, h, if software { "hwdec=no" } else { "hwdec=auto-copy-safe" })
+    if bloodlive.native.Sys.i1(api.init, h) < 0 {
+        bloodlive.native.Sys.v1(api.destroy, h)
+        return silent()
+    }
+    let mem: Vec<u8> = Vec.filled<u8>(256, 0u8)
+    let base = bloodlive.native.addr(mut mem)
+    // [0] context, [16] "sw", [32] "bgra", [48] width and height, [56] stride, [64..] parameters.
+    mem[16] = 's'; mem[17] = 'w'
+    mem[32] = 'b'; mem[33] = 'g'; mem[34] = 'r'; mem[35] = 'a'
+    bloodlive.native.put(mut mem, 64, 1)
+    bloodlive.native.put(mut mem, 72, base + 16)
+    if bloodlive.native.Sys.i3(api.rc_new, base, h, base + 64) < 0 {
+        bloodlive.native.Sys.v1(api.destroy, h)
+        return silent()
+    }
+    let ctx = bloodlive.native.get(mem, 0)
+    Player { api, h, ctx, mem: move mem, px: [] }
+}
+
+priv fn set_opt(api: Api, h: u64, pair: str) needs { bloodlive.native.Sys } {
+    let eq = pair.find("=") ?? 0
+    let name = bloodlive.native.text(pair[0..eq])
+    let value = bloodlive.native.text(pair[(eq + 1)..pair.len()])
+    let _ = bloodlive.native.Sys.i_text2(api.set_opt, h, name, value)
+}
+
+pub fn Player.set(p: Player, name: str, value: str) needs { bloodlive.native.Sys } {
+    if p.h == 0 { return }
+    let n = bloodlive.native.text(name)
+    let v = bloodlive.native.text(value)
+    let _ = bloodlive.native.Sys.i_text2(p.api.set, p.h, n, v)
+}
+
+pub fn Player.number(p: Player, name: str) -> f64 needs { bloodlive.native.Sys } {
+    if p.h == 0 { return 0.0 }
+    let out: f64 = 0.0
+    let n = bloodlive.native.text(name)
+    if bloodlive.native.Sys.get_f64(p.api.get, p.h, n, 5, mut out) < 0 { 0.0 } else { out }
+}
+
+pub fn Player.text(p: Player, name: str) -> str needs { bloodlive.native.Sys } {
+    if p.h == 0 { return "" }
+    let n = bloodlive.native.text(name)
+    let at = bloodlive.native.Sys.u_text(p.api.get_text, p.h, n)
+    if at == 0 { return "" }
+    let s = bloodlive.native.read_text(at)
+    bloodlive.native.Sys.v1(p.api.free, at)
+    s
+}
+
+/// A command line for mpv with `url` as one literal argument: no property expansion, no escapes.
+pub fn load_command(url: str) -> str {
+    let out: str = "raw loadfile \""
+    for c in url.chars() {
+        if c == 34 || c == 92 { out.push("\\") }
+        if c >= 32 { bloodlive.text.push_char(mut out, c) }
+    }
+    out.push("\" replace")
+    out
+}
+
+pub fn Player.play(mut p: Player, c: bloodlive.m3u.Channel) needs { bloodlive.native.Sys } {
+    if p.h == 0 { return }
+    p.set("user-agent", if c.agent.is_empty() { "BloodLive/0.1" } else { c.agent })
+    p.set("referrer", c.referer)
+    p.set("pause", "no")
+    p.set("aid", "auto")
+    p.set("sid", "no")
+    p.paused = false
+    p.stalled = false
+    p.why = ""
+    p.video_w = 0
+    p.video_h = 0
+    p.codec = ""
+    p.tracks.clear()
+    p.phase = .Opening
+    let line = bloodlive.native.text(load_command(c.url))
+    if bloodlive.native.Sys.i_text(p.api.cmd, p.h, line) < 0 {
+        p.phase = .Failed
+        p.why = "This stream address could not be opened."
+    }
+}
+
+pub fn Player.stop(mut p: Player) needs { bloodlive.native.Sys } {
+    if p.h == 0 { return }
+    let line = bloodlive.native.text("stop")
+    let _ = bloodlive.native.Sys.i_text(p.api.cmd, p.h, line)
+    p.phase = .Idle
+}
+
+pub fn Player.pause(mut p: Player, on: bool) needs { bloodlive.native.Sys } {
+    p.set("pause", if on { "yes" } else { "no" })
+    p.paused = on
+}
+
+/// Handles what mpv reports. Returns whether anything the viewer can see changed.
+pub fn Player.poll(mut p: Player) -> bool needs { bloodlive.native.Sys } {
+    if p.h == 0 { return false }
+    let changed = false
+    while true {
+        let ev = bloodlive.native.Sys.u_f64(p.api.wait, p.h, 0.0)
+        if ev == 0 { break }
+        let head = bloodlive.native.peek(ev, 24)
+        match bloodlive.native.get32(head, 0) {
+            0 => break
+            7 => {
+                // Reason 4 is an error and 0 the end of the stream, which live TV should not have.
+                // 2 is a stop or a channel change, and says nothing about the new stream.
+                let end = bloodlive.native.peek(bloodlive.native.get(head, 16), 8)
+                let reason = bloodlive.native.get32(end, 0)
+                if reason == 4 || reason == 0 {
+                    p.phase = .Failed
+                    p.why = if reason == 0 { "The stream ended." } else { "This channel is not answering. It may be offline or blocked in your region." }
+                    changed = true
+                }
+            }
+            21 => { p.phase = .Playing; changed = true }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// Refreshes the numbers the controls show. Called a few times a second, not every frame.
+pub fn Player.measure(mut p: Player) needs { bloodlive.native.Sys } {
+    if p.phase != .Playing { return }
+    p.stalled = p.text("paused-for-cache") == "yes"
+    p.video_w = p.number("video-params/dw").to_u64()
+    p.video_h = p.number("video-params/dh").to_u64()
+    p.fps = p.number("container-fps")
+    p.buffered = p.number("demuxer-cache-duration")
+    p.codec = p.text("video-format")
+    let n = std.num.min(p.number("track-list/count").to_u64(), 32)
+    p.tracks.clear()
+    for i in 0..n {
+        let kind = p.text("track-list/$i/type")
+        if kind == "video" { continue }
+        let id = p.text("track-list/$i/id")
+        let title = p.text("track-list/$i/title")
+        let lang = p.text("track-list/$i/lang")
+        let label = if !title.is_empty() { title } else if !lang.is_empty() { lang } else { "Track $id" }
+        p.tracks.push(Track { id, kind, label, on: p.text("track-list/$i/selected") == "yes" })
+    }
+}
+
+/// Draws the newest frame at `w` by `h` pixels if there is one. True when `pixels()` changed.
+pub fn Player.draw(mut p: Player, w: u64, h: u64) -> bool needs { bloodlive.native.Sys } {
+    if p.h == 0 { return false }
+    if w < 2 || h < 2 { return false }
+    let fresh = (bloodlive.native.Sys.u1(p.api.rc_update, p.ctx) & 1) == 1
+    let resized = w != p.w || h != p.h_px
+    if !fresh && !resized { return false }
+    if resized {
+        p.px = Vec.filled<u8>(w * h * 4 + 64, 0u8)
+        p.w = w
+        p.h_px = h
+        // mpv is quickest on 64-byte aligned rows.
+        p.off = (64 - bloodlive.native.addr(mut p.px) % 64) % 64
+    }
+    let base = bloodlive.native.addr(mut p.mem)
+    let at = bloodlive.native.addr(mut p.px) + p.off
+    bloodlive.native.put(mut p.mem, 48, w | (h << 32))
+    bloodlive.native.put(mut p.mem, 56, w * 4)
+    // Size, format, stride, target, "do not wait for the display time", end.
+    let words: [u64; 12] = [17, base + 48, 18, base + 32, 19, base + 56, 20, at, 12, base + 200, 0, 0]
+    for i in 0..12u64 { bloodlive.native.put(mut p.mem, 64 + i * 8, words[i]) }
+    bloodlive.native.Sys.i2(p.api.rc_render, p.ctx, base + 64) >= 0
+}
+
+pub fn Player.pixels(p: Player) -> [u8] { p.px.view_of()[p.off..(p.off + p.w * p.h_px * 4)] }
+
+pub fn Player.close(mut p: Player) needs { bloodlive.native.Sys } {
+    if p.h == 0 { return }
+    bloodlive.native.Sys.v1(p.api.rc_free, p.ctx)
+    bloodlive.native.Sys.v1(p.api.destroy, p.h)
+    p.h = 0
+}

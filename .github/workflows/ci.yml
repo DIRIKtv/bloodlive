@@ -1,0 +1,12 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    # macOS minutes are the expensive ones; releases and manual runs of Build cover it.
+    with: { macos: false }

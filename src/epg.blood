@@ -1,0 +1,216 @@
+/// XMLTV programme guides, reduced to the channels in the library and the hours worth showing.
+namespace bloodlive.epg
+
+/// Times are seconds since 1970, UTC.
+pub struct Programme { pub start: i64, pub stop: i64, pub title: str, pub about: str = "" }
+
+/// `lanes[i]` is one channel's programmes in time order; `index` finds a lane by lower-case
+/// guide id, or by "name:" and the lower-case channel name when the list gave no id.
+pub struct Guide {
+    pub index: Map<str, u64> = Map.new()
+    pub lanes: Vec<Vec<Programme>> = []
+}
+
+pub fn Guide.is_empty(g: Guide) -> bool { g.lanes.len() == 0 }
+
+pub fn Guide.lane(g: Guide, c: bloodlive.m3u.Channel) -> Option<u64> {
+    if !c.tvg.is_empty() {
+        if g.index.lookup(bloodlive.text.lower(c.tvg)) is .Some(ix) { return .Some(ix) }
+    }
+    g.index.lookup("name:${bloodlive.text.lower(c.name)}")
+}
+
+/// What is on at `now`, as an index into the lane.
+pub fn on_at(lane: Vec<Programme>, now: i64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi: u64 = lane.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if lane[mid].start <= now { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return .None }
+    if lane[lo - 1].stop > now { .Some(lo - 1) } else { .None }
+}
+
+/// `20261227180000 +0100` as Unix seconds. Missing seconds or zone read as zero.
+pub fn when(s: str) -> Option<i64> {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) >= '0' && s.byte(n) <= '9' { n += 1 }
+    if n < 12 { return .None }
+    let year = digits(s, 0, 4)
+    let month = digits(s, 4, 2)
+    let day = digits(s, 6, 2)
+    let hour = digits(s, 8, 2)
+    let minute = digits(s, 10, 2)
+    let second = if n >= 14 { digits(s, 12, 2) } else { 0 }
+    if month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let at = n
+    while at < s.len() && s.byte(at) == ' ' { at += 1 }
+    let zone: i64 = 0
+    if at + 5 <= s.len() && (s.byte(at) == '+' || s.byte(at) == '-') {
+        let z = digits(s, at + 1, 2) * 3600 + digits(s, at + 3, 2) * 60
+        zone = if s.byte(at) == '-' { 0 - z } else { z }
+    }
+    .Some(days(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - zone)
+}
+
+priv fn digits(s: str, at: u64, n: u64) -> i64 {
+    let v: i64 = 0
+    for i in at..(at + n) {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return 0 }
+        v = v * 10 + (b - '0').to_i64()
+    }
+    v
+}
+
+/// Days from 1970-01-01 in the proleptic Gregorian calendar.
+priv fn days(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yoe = y - era * 400
+    let m = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * m + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// Reads a guide a piece at a time, so a 200 MB file never sits in memory whole.
+pub struct Reader {
+    priv scan: xml.Scanner
+    priv wanted: Map<str, bool>
+    priv from: i64
+    priv until: i64
+    priv guide: Guide
+    /// The channel element being read, if any.
+    priv channel: str = ""
+    priv now: Programme
+    priv lane: u64 = 0
+    priv keep: bool = false
+    /// Which text goes where: 1 title, 2 description, 3 display name.
+    priv into: u8 = 0
+    priv done: bool = false
+}
+
+/// The keys that decide which channels a guide is kept for: each guide id, and each name.
+pub fn keys(lib: bloodlive.m3u.Library) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in lib.channels {
+        if !c.tvg.is_empty() { out.push(bloodlive.text.lower(c.tvg)) }
+        out.push("name:${bloodlive.text.lower(c.name)}")
+    }
+    out
+}
+
+/// Keeps channels named in `keys`; programmes outside `from..until` are dropped.
+pub fn Reader.new(keys: Vec<str>, from: i64, until: i64) -> Reader {
+    let wanted: Map<str, bool> = Map.new()
+    for k in keys { wanted.insert(k.clone(), true) }
+    Reader {
+        scan: xml.Scanner.with_options(xml.Options { reject_duplicate_attrs: false })
+        wanted: move wanted, from, until, guide: Guide {}
+        now: Programme { start: 0, stop: 0, title: "" }
+    }
+}
+
+priv fn Reader.lane_for(mut r: Reader, key: str) -> u64 {
+    if r.guide.index.lookup(key) is .Some(ix) { return ix }
+    let ix = r.guide.lanes.len()
+    r.guide.lanes.push([])
+    r.guide.index.insert(key.clone(), ix)
+    ix
+}
+
+priv fn Reader.start(mut r: Reader, t: xml.Token) {
+    let buf = r.scan.buffer()
+    if t.named(buf, "programme") {
+        let id = ""
+        let start = ""
+        let stop = ""
+        if t.attr(buf, "channel") is .Some(a) { id = bloodlive.text.lower(a.value(buf)) }
+        if t.attr(buf, "start") is .Some(a) { start = a.value(buf) }
+        if t.attr(buf, "stop") is .Some(a) { stop = a.value(buf) }
+        r.keep = false
+        let known = r.guide.index.lookup(id)
+        if known.is_none() && !r.wanted.contains(id) { return }
+        let .Some(s) = when(start) else { return }
+        let e = when(stop) ?? (s + 3600)
+        if e <= r.from || s >= r.until || e <= s { return }
+        r.lane = r.lane_for(id)
+        r.now = Programme { start: s, stop: e, title: "" }
+        r.keep = true
+    } else if t.named(buf, "channel") {
+        r.channel = ""
+        if t.attr(buf, "id") is .Some(a) { r.channel = bloodlive.text.lower(a.value(buf)) }
+    } else if t.named(buf, "title") {
+        r.into = if r.keep && r.now.title.is_empty() { 1 } else { 0 }
+    } else if t.named(buf, "desc") {
+        r.into = if r.keep && r.now.about.is_empty() { 2 } else { 0 }
+    } else if t.named(buf, "display-name") {
+        r.into = if r.channel.is_empty() { 0 } else { 3 }
+    }
+}
+
+priv fn Reader.text(mut r: Reader, move s: str) {
+    match r.into {
+        1 => r.now.title.push(s)
+        2 => if r.now.about.len() < 600 { r.now.about.push(s) }
+        3 => {
+            let key = "name:${bloodlive.text.lower(s.trim())}"
+            if r.wanted.contains(key) && r.guide.index.lookup(key).is_none() {
+                let ix = r.lane_for(r.channel.clone())
+                r.guide.index.insert(key, ix)
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Reader.step(mut r: Reader) {
+    while !r.done {
+        let got = try r.scan.next()
+        let .Ok(step) = got else { r.done = true; return }
+        match step {
+            .NeedMore => return
+            .Eof => { r.done = true }
+            .Token { token } => match token.kind {
+                .StartTag => r.start(token)
+                .Text => if r.into != 0 {
+                    let s = xml.decode(token.content(r.scan.buffer()))
+                    r.text(move s)
+                }
+                .Cdata => if r.into != 0 {
+                    let s = std.text.from_utf8_slice(token.content(r.scan.buffer())) ?? ""
+                    r.text(move s)
+                }
+                .EndTag => {
+                    r.into = 0
+                    let ends = token.named(r.scan.buffer(), "programme")
+                    if ends && r.keep {
+                        r.keep = false
+                        let p = std.mem.replace(mut r.now, Programme { start: 0, stop: 0, title: "" })
+                        if p.title.is_empty() { p.title = "Untitled" }
+                        r.guide.lanes[r.lane].push(move p)
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Feeds the next piece. A guide that stops being XML keeps what came before the damage.
+pub fn Reader.push(mut r: Reader, chunk: [u8]) {
+    if r.done { return }
+    r.scan.push(chunk)
+    r.step()
+}
+
+pub fn Reader.finish(move r: Reader) -> Guide {
+    if !r.done { r.scan.finish(); r.step() }
+    let Reader { guide, .. } = move r
+    for i in 0..guide.lanes.len() {
+        guide.lanes[i].sort_by { a, b => if a.start < b.start { Ordering.Less } else if a.start > b.start { Ordering.Greater } else { Ordering.Equal } }
+    }
+    guide
+}

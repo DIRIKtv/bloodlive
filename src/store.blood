@@ -1,0 +1,112 @@
+/// What survives a restart: sources, favourites, history and settings, as one JSON file.
+namespace bloodlive.store
+
+@derive(std.Json, Eq)
+pub struct Source {
+    pub id: u64
+    pub name: str
+    /// "m3u" (an address), "file" (a local playlist) or "xtream".
+    pub kind: str
+    pub url: str
+    pub user: str = ""
+    pub pass: str = ""
+    /// A guide address that replaces the one the playlist names.
+    pub epg: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Config {
+    pub sources: Vec<Source> = []
+    pub active: u64 = 0
+    /// Stream addresses, newest first.
+    pub favorites: Vec<str> = []
+    pub recents: Vec<str> = []
+    /// 0 aurora, 1 silk, 2 plain.
+    pub backdrop: u64 = 0
+    pub calm: bool = false
+    pub loud: Option<u64> = .None
+    pub software: bool = false
+}
+
+pub fn Config.volume(c: Config) -> u64 { c.loud ?? 80 }
+
+pub fn Config.source(c: Config, id: u64) -> Option<u64> {
+    for i in 0..c.sources.len() { if c.sources[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Adds `s` under a fresh id and makes it the active one.
+pub fn Config.add(mut c: Config, move s: Source) -> u64 {
+    let id: u64 = 1
+    for x in c.sources { if x.id >= id { id = x.id + 1 } }
+    s.id = id
+    c.sources.push(move s)
+    c.active = id
+    id
+}
+
+pub fn Config.remove(mut c: Config, id: u64) {
+    c.sources.retain { s => s.id != id }
+    if c.active == id { c.active = if c.sources.len() > 0 { c.sources[0].id } else { 0 } }
+}
+
+pub fn Config.is_favorite(c: Config, url: str) -> bool { c.favorites.contains(url) }
+
+pub fn Config.toggle_favorite(mut c: Config, url: str) {
+    if c.favorites.contains(url) {
+        c.favorites.retain { f => f != url }
+    } else {
+        c.favorites = front(c.favorites, url, 5000)
+    }
+}
+
+pub fn Config.watched(mut c: Config, url: str) { c.recents = front(c.recents, url, 24) }
+
+/// `list` with `item` moved or added to the front, at most `most` long.
+priv fn front(list: Vec<str>, item: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = [item.clone()]
+    for x in list { if x != item && out.len() < most { out.push(x.clone()) } }
+    out
+}
+
+/// The app's own folders. `BLOODLIVE_HOME` moves both, for tests and portable installs.
+pub struct Dirs { pub config: str, pub cache: str }
+
+pub fn dirs() -> Dirs needs { std.sys.Env } {
+    if std.sys.Env.var("BLOODLIVE_HOME") is .Some(home) {
+        if !home.is_empty() { return Dirs { config: home.clone(), cache: std.path.join(home, "cache") } }
+    }
+    Dirs {
+        config: std.path.join(std.sys.config_dir() ?? ".", "BloodLive")
+        cache: std.path.join(std.sys.cache_dir() ?? ".", "BloodLive/cache")
+    }
+}
+
+/// Makes the folders. The settings folder is private to the user, since it holds logins.
+pub fn prepare(d: Dirs) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(d.config) ?? false) {
+        let _ = try std.sys.Fs.make_dir_all(std.path.parent(d.config) ?? d.config)
+        let _ = try std.sys.Fs.create_dir_mode(d.config, 448)
+    }
+    let _ = try std.sys.Fs.make_dir_all(std.path.join(d.cache, "logos"))
+}
+
+priv fn file(d: Dirs) -> str { std.path.join(d.config, "settings.json") }
+
+/// A missing file is a first run. A damaged one is kept aside, never overwritten silently.
+pub fn load(d: Dirs) -> Config needs { std.sys.Fs } {
+    let path = file(d)
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return Config {} }
+    let text = std.text.from_utf8_slice(raw.view_of()) ?? ""
+    match try std.json.decode<Config>(text) {
+        .Ok(c) => c
+        .Err(_) => {
+            let _ = try std.sys.Fs.rename(path, "$path.damaged")
+            Config {}
+        }
+    }
+}
+
+pub fn save(d: Dirs, c: Config) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.write_atomic(file(d), std.bytes.of_str(std.json.encode(c)))).is_ok()
+}

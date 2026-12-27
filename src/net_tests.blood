@@ -1,0 +1,7 @@
+namespace bloodlive.net
+
+test "addresses cannot add curl settings" {
+    let c = config("http://a/\"\noutput = \"/etc/x", "C:\\a b", 10, 5)
+    assert c.starts_with("url = \"http://a/\\\"output = \\\"/etc/x\"\n")
+    assert c.contains("output = \"C:\\\\a b\"\n")
+}

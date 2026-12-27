@@ -1,0 +1,226 @@
+/// Line icons on a 24-unit grid, drawn as strokes so they are crisp at every scale and take any
+/// colour. Shapes follow the Lucide set's proportions.
+namespace bloodlive.icon
+
+@derive(Copy, Eq)
+pub enum Icon {
+    Home, Tv, Guide, Sliders, Search, Heart, HeartFull, Play, Pause, Prev, Next, Volume, Muted, Expand, Shrink
+    Close, Plus, Check, Left, Right, Refresh, Trash, List, Captions, Audio, Ratio, Folder, Link, User, Alert, Clock, Pip, Pencil
+}
+
+/// Pen: grid scale and stroke.
+@derive(Copy)
+priv struct Pen { k: f32, st: ui.canvas.StrokeStyle }
+
+priv fn pt(p: Pen, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * p.k, y * p.k) }
+priv fn l(mut c: ui.canvas.Ctx, p: Pen, x0: f32, y0: f32, x1: f32, y1: f32) { c.line(pt(p, x0, y0), pt(p, x1, y1), p.st) }
+priv fn arc(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, r: f32, a0: f32, a1: f32) { c.arc(pt(p, x, y), r * p.k, a0, a1, p.st) }
+priv fn box(mut c: ui.canvas.Ctx, p: Pen, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    l(mut c, p, x + r, y, x + w - r, y)
+    l(mut c, p, x + r, y + h, x + w - r, y + h)
+    l(mut c, p, x, y + r, x, y + h - r)
+    l(mut c, p, x + w, y + r, x + w, y + h - r)
+    arc(mut c, p, x + r, y + r, r, 3.1416, 4.7124)
+    arc(mut c, p, x + w - r, y + r, r, 4.7124, 6.2832)
+    arc(mut c, p, x + w - r, y + h - r, r, 0.0, 1.5708)
+    arc(mut c, p, x + r, y + h - r, r, 1.5708, 3.1416)
+}
+priv fn solid(mut c: ui.canvas.Ctx, p: Pen, a: (f32, f32), b: (f32, f32), d: (f32, f32)) {
+    c.tri_solid(pt(p, a.0, a.1), pt(p, b.0, b.1), pt(p, d.0, d.1), p.st.ink, 0)
+    l(mut c, p, a.0, a.1, b.0, b.1)
+    l(mut c, p, b.0, b.1, d.0, d.1)
+    l(mut c, p, d.0, d.1, a.0, a.1)
+}
+
+const LOBE: [f32; 24] = [
+    12.0, 20.5, 5.5, 15.5, 2.5, 12.5, 2.5, 8.7,
+    2.5, 8.7, 2.5, 5.6, 4.9, 3.5, 7.5, 3.5,
+    7.5, 3.5, 9.4, 3.5, 11.1, 4.5, 12.0, 6.2,
+]
+
+priv fn heart(mut c: ui.canvas.Ctx, p: Pen, full: bool) {
+    for side in 0..2u64 {
+        for i in 0..3u64 {
+            let at = i * 8
+            let xs: [f32; 4] = [0.0; 4]
+            let ys: [f32; 4] = [0.0; 4]
+            for j in 0..4u64 {
+                let x = LOBE[at + j * 2]
+                xs[j] = if side == 0 { x } else { 24.0 - x }
+                ys[j] = LOBE[at + j * 2 + 1]
+            }
+            c.cubic_bezier(pt(p, xs[0], ys[0]), pt(p, xs[1], ys[1]), pt(p, xs[2], ys[2]), pt(p, xs[3], ys[3]), p.st)
+            if !full { continue }
+            let last = (xs[0], ys[0])
+            for n in 1..=6u64 {
+                let t = n.to_f32() / 6.0
+                let u = 1.0 - t
+                let x = u * u * u * xs[0] + 3.0 * u * u * t * xs[1] + 3.0 * u * t * t * xs[2] + t * t * t * xs[3]
+                let y = u * u * u * ys[0] + 3.0 * u * u * t * ys[1] + 3.0 * u * t * t * ys[2] + t * t * t * ys[3]
+                c.tri_solid(pt(p, 12.0, 11.0), pt(p, last.0, last.1), pt(p, x, y), p.st.ink, 0)
+                last = (x, y)
+            }
+        }
+    }
+}
+
+priv fn speaker(mut c: ui.canvas.Ctx, p: Pen) {
+    l(mut c, p, 3.0, 9.5, 6.5, 9.5)
+    l(mut c, p, 6.5, 9.5, 11.0, 5.5)
+    l(mut c, p, 11.0, 5.5, 11.0, 18.5)
+    l(mut c, p, 11.0, 18.5, 6.5, 14.5)
+    l(mut c, p, 6.5, 14.5, 3.0, 14.5)
+    l(mut c, p, 3.0, 14.5, 3.0, 9.5)
+}
+
+/// Paints `icon` into a square of `size` points at the canvas origin.
+pub fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
+    let k = size / 24.0
+    let p = Pen { k, st: ui.canvas.StrokeStyle { width: std.num.max(1.9 * k, 1.35), ink, caps: ui.CAP_ROUND } }
+    match icon {
+        .Home => {
+            l(mut c, p, 3.0, 10.5, 12.0, 3.0)
+            l(mut c, p, 12.0, 3.0, 21.0, 10.5)
+            l(mut c, p, 5.0, 9.0, 5.0, 21.0)
+            l(mut c, p, 19.0, 9.0, 19.0, 21.0)
+            l(mut c, p, 5.0, 21.0, 19.0, 21.0)
+            l(mut c, p, 9.5, 21.0, 9.5, 14.0)
+            l(mut c, p, 9.5, 14.0, 14.5, 14.0)
+            l(mut c, p, 14.5, 14.0, 14.5, 21.0)
+        }
+        .Tv => {
+            box(mut c, p, 2.0, 7.0, 20.0, 14.0, 2.5)
+            l(mut c, p, 17.0, 2.0, 12.0, 7.0)
+            l(mut c, p, 7.0, 2.0, 12.0, 7.0)
+        }
+        .Guide => {
+            box(mut c, p, 3.0, 4.0, 18.0, 17.0, 2.5)
+            l(mut c, p, 3.0, 10.0, 21.0, 10.0)
+            l(mut c, p, 8.0, 2.0, 8.0, 6.0)
+            l(mut c, p, 16.0, 2.0, 16.0, 6.0)
+        }
+        .Sliders => {
+            l(mut c, p, 3.0, 7.0, 13.0, 7.0)
+            l(mut c, p, 19.0, 7.0, 21.0, 7.0)
+            arc(mut c, p, 16.0, 7.0, 2.6, 0.0, 6.2832)
+            l(mut c, p, 3.0, 17.0, 5.0, 17.0)
+            l(mut c, p, 11.0, 17.0, 21.0, 17.0)
+            arc(mut c, p, 8.0, 17.0, 2.6, 0.0, 6.2832)
+        }
+        .Search => {
+            arc(mut c, p, 11.0, 11.0, 7.0, 0.0, 6.2832)
+            l(mut c, p, 16.2, 16.2, 21.0, 21.0)
+        }
+        .Heart => heart(mut c, p, false)
+        .HeartFull => heart(mut c, p, true)
+        .Play => solid(mut c, p, (7.5, 5.0), (7.5, 19.0), (19.0, 12.0))
+        .Pause => {
+            let bar = Pen { k, st: ui.canvas.StrokeStyle { width: 4.0 * k, ink, caps: ui.CAP_ROUND } }
+            l(mut c, bar, 8.0, 6.5, 8.0, 17.5)
+            l(mut c, bar, 16.0, 6.5, 16.0, 17.5)
+        }
+        .Prev => {
+            solid(mut c, p, (18.0, 6.0), (18.0, 18.0), (9.0, 12.0))
+            l(mut c, p, 5.5, 6.0, 5.5, 18.0)
+        }
+        .Next => {
+            solid(mut c, p, (6.0, 6.0), (6.0, 18.0), (15.0, 12.0))
+            l(mut c, p, 18.5, 6.0, 18.5, 18.0)
+        }
+        .Volume => {
+            speaker(mut c, p)
+            arc(mut c, p, 11.5, 12.0, 4.5, -0.8, 0.8)
+            arc(mut c, p, 11.5, 12.0, 8.5, -0.8, 0.8)
+        }
+        .Muted => {
+            speaker(mut c, p)
+            l(mut c, p, 15.5, 9.5, 20.5, 14.5)
+            l(mut c, p, 20.5, 9.5, 15.5, 14.5)
+        }
+        .Expand => {
+            l(mut c, p, 4.0, 9.0, 4.0, 4.0); l(mut c, p, 4.0, 4.0, 9.0, 4.0)
+            l(mut c, p, 15.0, 4.0, 20.0, 4.0); l(mut c, p, 20.0, 4.0, 20.0, 9.0)
+            l(mut c, p, 20.0, 15.0, 20.0, 20.0); l(mut c, p, 20.0, 20.0, 15.0, 20.0)
+            l(mut c, p, 9.0, 20.0, 4.0, 20.0); l(mut c, p, 4.0, 20.0, 4.0, 15.0)
+        }
+        .Shrink => {
+            l(mut c, p, 9.0, 4.0, 9.0, 9.0); l(mut c, p, 9.0, 9.0, 4.0, 9.0)
+            l(mut c, p, 15.0, 4.0, 15.0, 9.0); l(mut c, p, 15.0, 9.0, 20.0, 9.0)
+            l(mut c, p, 15.0, 20.0, 15.0, 15.0); l(mut c, p, 15.0, 15.0, 20.0, 15.0)
+            l(mut c, p, 9.0, 20.0, 9.0, 15.0); l(mut c, p, 9.0, 15.0, 4.0, 15.0)
+        }
+        .Close => { l(mut c, p, 6.0, 6.0, 18.0, 18.0); l(mut c, p, 18.0, 6.0, 6.0, 18.0) }
+        .Plus => { l(mut c, p, 12.0, 5.0, 12.0, 19.0); l(mut c, p, 5.0, 12.0, 19.0, 12.0) }
+        .Check => { l(mut c, p, 5.0, 12.5, 10.0, 17.5); l(mut c, p, 10.0, 17.5, 19.5, 7.0) }
+        .Left => { l(mut c, p, 15.0, 5.5, 8.5, 12.0); l(mut c, p, 8.5, 12.0, 15.0, 18.5) }
+        .Right => { l(mut c, p, 9.0, 5.5, 15.5, 12.0); l(mut c, p, 15.5, 12.0, 9.0, 18.5) }
+        .Refresh => {
+            arc(mut c, p, 12.0, 12.0, 8.0, 0.4, 5.5)
+            l(mut c, p, 18.0, 2.5, 18.0, 7.0)
+            l(mut c, p, 18.0, 7.0, 13.5, 7.0)
+        }
+        .Pencil => {
+            l(mut c, p, 4.0, 20.0, 5.2, 15.2)
+            l(mut c, p, 5.2, 15.2, 16.2, 4.2)
+            l(mut c, p, 16.2, 4.2, 19.8, 7.8)
+            l(mut c, p, 19.8, 7.8, 8.8, 18.8)
+            l(mut c, p, 8.8, 18.8, 4.0, 20.0)
+            l(mut c, p, 13.7, 6.7, 17.3, 10.3)
+        }
+        .Trash => {
+            l(mut c, p, 3.5, 6.5, 20.5, 6.5)
+            l(mut c, p, 5.5, 6.5, 6.5, 21.0)
+            l(mut c, p, 18.5, 6.5, 17.5, 21.0)
+            l(mut c, p, 6.5, 21.0, 17.5, 21.0)
+            l(mut c, p, 8.5, 6.5, 9.5, 3.0)
+            l(mut c, p, 9.5, 3.0, 14.5, 3.0)
+            l(mut c, p, 14.5, 3.0, 15.5, 6.5)
+        }
+        .List => {
+            for y in [6.0f32, 12.0, 18.0] {
+                l(mut c, p, 8.5, y, 20.5, y)
+                l(mut c, p, 3.9, y, 4.1, y)
+            }
+        }
+        .Captions => {
+            box(mut c, p, 2.5, 5.0, 19.0, 14.0, 3.0)
+            l(mut c, p, 6.5, 14.8, 11.0, 14.8); l(mut c, p, 14.5, 14.8, 17.5, 14.8)
+            l(mut c, p, 6.5, 10.8, 9.0, 10.8); l(mut c, p, 12.5, 10.8, 17.5, 10.8)
+        }
+        .Audio => {
+            l(mut c, p, 3.0, 10.5, 3.0, 13.5); l(mut c, p, 7.5, 6.5, 7.5, 17.5); l(mut c, p, 12.0, 3.0, 12.0, 21.0)
+            l(mut c, p, 16.5, 7.5, 16.5, 16.5); l(mut c, p, 21.0, 10.5, 21.0, 13.5)
+        }
+        .Ratio => {
+            box(mut c, p, 2.5, 5.0, 19.0, 14.0, 3.0)
+            l(mut c, p, 6.5, 12.0, 6.5, 9.0); l(mut c, p, 6.5, 9.0, 9.5, 9.0)
+            l(mut c, p, 17.5, 12.0, 17.5, 15.0); l(mut c, p, 17.5, 15.0, 14.5, 15.0)
+        }
+        .Folder => {
+            l(mut c, p, 3.0, 5.0, 3.0, 19.0); l(mut c, p, 3.0, 19.0, 21.0, 19.0); l(mut c, p, 21.0, 19.0, 21.0, 8.0)
+            l(mut c, p, 21.0, 8.0, 12.0, 8.0); l(mut c, p, 12.0, 8.0, 9.5, 5.0); l(mut c, p, 9.5, 5.0, 3.0, 5.0)
+        }
+        .Link => {
+            l(mut c, p, 9.0, 7.0, 7.0, 7.0); arc(mut c, p, 7.0, 12.0, 5.0, 1.5708, 4.7124); l(mut c, p, 7.0, 17.0, 9.0, 17.0)
+            l(mut c, p, 15.0, 7.0, 17.0, 7.0); arc(mut c, p, 17.0, 12.0, 5.0, -1.5708, 1.5708); l(mut c, p, 17.0, 17.0, 15.0, 17.0)
+            l(mut c, p, 8.0, 12.0, 16.0, 12.0)
+        }
+        .User => { arc(mut c, p, 12.0, 8.0, 4.0, 0.0, 6.2832); arc(mut c, p, 12.0, 21.5, 7.5, 3.3, 6.12) }
+        .Alert => {
+            arc(mut c, p, 12.0, 12.0, 9.0, 0.0, 6.2832)
+            l(mut c, p, 12.0, 7.5, 12.0, 12.5)
+            l(mut c, p, 12.0, 16.2, 12.0, 16.4)
+        }
+        .Clock => { arc(mut c, p, 12.0, 12.0, 9.0, 0.0, 6.2832); l(mut c, p, 12.0, 7.0, 12.0, 12.0); l(mut c, p, 12.0, 12.0, 15.5, 14.0) }
+        .Pip => {
+            box(mut c, p, 2.5, 4.5, 19.0, 15.0, 3.0)
+            box(mut c, p, 11.5, 11.5, 7.0, 5.0, 1.0)
+        }
+    }
+}
+
+/// An icon as a leaf of its own.
+pub fn show<M>(mut v: ui.View<M>, key: str, icon: Icon, size: f32, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ => paint(mut c, icon, size, ink) }
+    v.decorative()
+}

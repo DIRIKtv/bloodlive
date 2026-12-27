@@ -1,0 +1,35 @@
+namespace bloodlive.work
+
+test "old encodings become readable text" {
+    let raw: Vec<u8> = ['T', 233, 'V']
+    assert clean(raw) == "TéV"
+    assert clean(std.bytes.of_str("Télé")) == "Télé"
+}
+
+test "a gzipped guide reads the same as a plain one" {
+    provide { std.sys.MemFs } {
+        let doc = std.bytes.of_str("<tv><programme start=\"19700101010000 +0000\" stop=\"19700101020000 +0000\" channel=\"one\"><title>Hello</title></programme></tv>")
+        std.sys.Fs.write("/plain", doc)?
+        std.sys.Fs.write("/zip", std.compress.gzip.compress(doc))?
+        for path in ["/plain", "/zip"] {
+            let g = read_guide(path, ["one"], 3600)
+            assert g.lanes.len() == 1
+            assert g.lanes[0][0].title == "Hello"
+        }
+    }
+}
+
+test "a dark logo on a clear background asks for a light plate" {
+    let black: Vec<u8> = []
+    let white: Vec<u8> = []
+    let tile: Vec<u8> = []
+    for i in 0..16u64 {
+        let a: u8 = if i < 8 { 255 } else { 0 }
+        for b in [10u8, 10, 10, a] { black.push(b) }
+        for b in [240u8, 240, 240, a] { white.push(b) }
+        for b in [10u8, 10, 10, 255] { tile.push(b) }
+    }
+    assert is_dark(black)
+    assert !is_dark(white)
+    assert !is_dark(tile)
+}

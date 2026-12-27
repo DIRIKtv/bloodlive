@@ -1,0 +1,423 @@
+/// BloodLive: live TV from M3U playlists and Xtream logins. This file opens the window and runs
+/// the loop that joins the pieces: worker threads, mpv, and the views.
+namespace bloodlive
+
+const SKY: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
+const VIDEO: ui.ExternalSlot = ui.ExternalSlot { raw: 2 }
+/// Logos kept on the graphics card at once.
+const LOGO_LIMIT: u64 = 200
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, std.tasks.Tasks = std.tasks.PoolTasks } { run() }
+    }
+}
+
+/// The word after a flag on the command line.
+priv fn flag(name: str) -> Option<str> needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }
+    .None
+}
+
+/// Puts the app in the state a picture asks for once the channels are in: `--page` takes a page
+/// name, `player`, `mini`, `panel` or `search`. The screenshots are made this way.
+priv fn pose(mut s: State, name: str) {
+    match name {
+        "live" => s.go(.Live)
+        "guide" => s.go(.Guide)
+        "settings" => s.go(.Settings)
+        "welcome" => s.go(.Welcome)
+        "login" => { s.go(.Welcome); s.form = Form { kind: 2, url: "http://provider.example:8080", user: "viewer", pass: "abcdefgh", error: "The server refused this login." } }
+        "music" => { s.shelf = .Favorites; s.fill(); s.go(.Live) }
+        "silk" => s.cfg.backdrop = 1
+        "failed" => if s.lib.channels.len() > 0 { s.tune(s.lib.channels.len() - 1) }
+        "search" => { s.finding = true; s.query = "ni"; s.search() }
+        "player" | "mini" | "panel" | "menu" => {
+            if s.recents.len() > 0 { let ix = s.recents[0]; s.tune(ix) }
+            s.full = name != "mini"
+            s.panel = name == "panel"
+            if name == "menu" { s.menu = .Aspect }
+        }
+        _ => {}
+    }
+}
+
+/// Two numbers from a flag such as `--size 980x640`.
+priv fn pair(name: str, a: u64, b: u64) -> (f32, f32) needs { std.sys.Env } {
+    let text = flag(name) ?? ""
+    let at = text.find("x") ?? return (a.to_f32(), b.to_f32())
+    ((text[0..at].parse_u64() ?? a).to_f32(), (text[at + 1..text.len()].parse_u64() ?? b).to_f32())
+}
+
+priv fn has_flag(name: str) -> bool needs { std.sys.Env } { std.os.args().contains(name) }
+
+priv fn fonts(mut sh: ui.Window, dir: str) needs { ui.WindowHost, std.sys.Fs } {
+    let names: [str; 4] = ["Regular", "Medium", "SemiBold", "Bold"]
+    // The installed layout, a macOS bundle, and a build run from the source folder.
+    for base in ["$dir/fonts", "$dir/../Resources/fonts", "$dir/assets/fonts", "assets/fonts"] {
+        if !(std.sys.Fs.exists("$base/Figtree-Regular.ttf") ?? false) { continue }
+        let good = true
+        for i in 0..4u64 { good = sh.font((16 + i).to_u8(), "$base/Figtree-${names[i]}.ttf", i.to_u8()) && good }
+        if good { return }
+    }
+    let family = match std.os.target() { .Windows => "Segoe UI", .MacOs => "Helvetica Neue", _ => "DejaVu Sans" }
+    for i in 0..4u64 { let _ = sh.font((16 + i).to_u8(), family, i.to_u8()) }
+}
+
+/// The guide address for a source: the viewer's own, or the one its playlist names.
+priv fn guide_url(s: State) -> str {
+    let .Some(i) = s.cfg.source(s.cfg.active) else { return "" }
+    if s.cfg.sources[i].epg.is_empty() { s.lib.epg.clone() } else { s.cfg.sources[i].epg.clone() }
+}
+
+/// Channels whose logos are on screen now.
+priv fn on_screen(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.current is .Some(ix) { out.push(ix) }
+    if s.finding {
+        for i in 0..s.hits.len() { out.push(s.hits[i]) }
+        return out
+    }
+    if s.full {
+        if s.panel { for i in (if s.row > 3 { s.row - 3 } else { 0 })..std.num.min(s.row + 24, s.shown.len()) { out.push(s.shown[i]) } }
+        return out
+    }
+    match s.page {
+        .Home => {
+            for i in 0..std.num.min(s.recents.len(), 8) { out.push(s.recents[i]) }
+            for i in 0..std.num.min(s.favorites.len(), 8) { out.push(s.favorites[i]) }
+            if s.top.len() > 0 {
+                let n: u64 = 0
+                for ix in 0..s.lib.channels.len() { if s.lib.channels[ix].group == s.top[0] && n < 8 { out.push(ix); n += 1 } }
+            }
+        }
+        .Live => {
+            let (cols, _) = bloodlive.view.columns(bloodlive.view.grid_width(s.w))
+            let first = (if s.row > 1 { s.row - 1 } else { 0 }) * cols
+            let rows = (s.h / (bloodlive.view.CARD_H + bloodlive.view.GAP)).to_u64() + 4
+            for i in first..std.num.min(first + rows * cols, s.shown.len()) { out.push(s.shown[i]) }
+        }
+        .Guide => {
+            let first = if s.guide_row > 2 { s.guide_row - 2 } else { 0 }
+            for i in first..std.num.min(first + (s.h / bloodlive.view.LANE_H).to_u64() + 5, s.guided.len()) { out.push(s.guided[i]) }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Asks for logos that just came into view, and drops the longest unseen when there are many.
+priv fn want_logos(mut s: State, mut sh: ui.Window, urls: std.sync.Channel<str>, tick: u64) needs { ui.WindowHost } {
+    let list = on_screen(s)
+    for ix in list {
+        if ix >= s.lib.channels.len() { continue }
+        let url = s.lib.channels[ix].logo.clone()
+        if !url.starts_with("http") { continue }
+        let fresh = !s.logos.contains(url)
+        let at = s.logos.ensure(url.clone(), Logo { image: ui.ImageId.none() })
+        s.logos.with_value_mut(at) { mut g => g.used = tick }
+        if fresh { let _ = urls.try_send(url) }
+    }
+    let held: u64 = 0
+    let oldest: str = ""
+    let age: u64 = tick
+    for k in s.logos.keys_view() {
+        let .Some(g) = s.logos.get_view(k) else { continue }
+        if g.image.is_none() { continue }
+        held += 1
+        if g.used < age { age = g.used; oldest = k.clone() }
+    }
+    if held > LOGO_LIMIT && !oldest.is_empty() {
+        if s.logos.remove(oldest) is .Some(g) { sh.release_image(g.image) }
+    }
+}
+
+/// "1080p, 50 fps" from what the decoder reports.
+priv fn quality(p: bloodlive.player.Player) -> str {
+    if p.video_h == 0 { return "" }
+    let f = (p.fps + 0.5).to_u64()
+    if f > 0 && f < 300 { "${p.video_h}p, $f fps" } else { "${p.video_h}p" }
+}
+
+priv fn run() -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys, std.tasks.Tasks } {
+    let exe = bloodlive.native.exe_dir()
+    let dirs = bloodlive.store.dirs()
+    bloodlive.store.prepare(dirs)
+    let (wide, tall) = pair("--size", 1280, 800)
+    let sh = ui.Window.open(wide, tall, "BloodLive", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("BloodLive could not open a window. It needs Direct3D 12, Metal or Vulkan.")
+        return 2
+    }
+    let _ = sh.set_min_size(980.0, 640.0)
+    fonts(mut sh, exe)
+    let jobs: std.sync.Channel<bloodlive.work.Job> = std.sync.Channel.unbounded()
+    let urls: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    let done: std.sync.Channel<bloodlive.work.Done> = std.sync.Channel.unbounded()
+    let code: u8 = 0
+    scope {
+        let task_a = fork { let out = done.sink(); bloodlive.work.run(dirs.cache, jobs, out); out.release() }
+        let task_b = fork { let out = done.sink(); bloodlive.work.run(dirs.cache, jobs, out); out.release() }
+        let task_c = fork { let out = done.sink(); bloodlive.work.run_logos(dirs.cache, urls, out); out.release() }
+        let task_d = fork { let out = done.sink(); bloodlive.work.run_logos(dirs.cache, urls, out); out.release() }
+        let task_e = fork { let out = done.sink(); bloodlive.work.run_logos(dirs.cache, urls, out); out.release() }
+        code = window(mut sh, exe, dirs, jobs, urls, done)
+        jobs.close()
+        urls.close()
+        task_a.join_ok()
+        task_b.join_ok()
+        task_c.join_ok()
+        task_d.join_ok()
+        task_e.join_ok()
+    }
+    jobs.release()
+    urls.release()
+    done.release()
+    code
+}
+
+priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: std.sync.Channel<bloodlive.work.Job>, urls: std.sync.Channel<str>, done: std.sync.Channel<bloodlive.work.Done>) -> u8 needs { ui.WindowHost, std.sys.Host, bloodlive.native.Sys } {
+    let s = State { cfg: bloodlive.store.load(dirs), sky: ui.ImageId.external(SKY), video: ui.ImageId.external(VIDEO) }
+    s.volume = s.cfg.volume()
+    s.w = pair("--size", 1280, 800).0
+    s.h = pair("--size", 1280, 800).1
+    s.page = if s.cfg.sources.is_empty() { .Welcome } else { .Home }
+    s.now = std.time.wall_ns() / 1_000_000_000
+    s.zone = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
+    s.guide_from = s.now - s.now % 1800 - 1800
+    let p = bloodlive.player.open(exe, s.cfg.software)
+    s.has_player = p.ready()
+    p.set("volume", "${s.volume}")
+    if s.cfg.sources.len() > 0 { s.loading = true; s.todo.push(.Load { fresh: false }) }
+
+    let (wide, tall) = pair("--size", 1280, 800)
+    let w = ui.Scene.open<Msg>(1024, wide, tall)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let sky: Vec<u8> = Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8)
+    let start = std.perf.now_ns()
+    let sky_at: f64 = -1.0
+    let sky_kind: u64 = 99
+    let slow_at: f64 = -1.0
+    let minute: i64 = 0
+    let tick: u64 = 0
+    let shot = has_flag("--headless-render")
+    let asked = flag("--page") ?? "home"
+    let frames = (flag("--frames") ?? "240").parse_u64() ?? 240
+    let posed = false
+    let was_calm = !s.cfg.calm
+    let open = true
+    while open {
+        tick += 1
+        // Pictures for the README and CI are taken at a steady sixty frames a second of made-up
+        // time, with real pauses so the workers keep up.
+        if shot {
+            std.time.sleep(std.time.millis(6))
+            if !posed && !s.loading { posed = true; pose(mut s, asked); w.invalidate() }
+            // A stream takes real time to open.
+            if s.phase == .Opening && frames < 3000 { frames += 1 }
+        }
+        s.t = if shot { tick.to_f64() / 60.0 } else { (std.perf.now_ns() - start).to_f64() / 1_000_000_000.0 }
+        let vp = w.vp()
+        if was_calm != s.cfg.calm {
+            was_calm = s.cfg.calm
+            w.prefer(if s.cfg.calm || sh.has_cap(ui.CAP_REDUCE_MOTION) { .Reduced } else { .Full })
+        }
+
+        // What the last messages asked for.
+        while s.todo.len() > 0 {
+            let acts = std.mem.take(mut s.todo)
+            for act in move acts {
+                match move act {
+                    .Save => { if !bloodlive.store.save(dirs, s.cfg) { s.say("Settings could not be saved.") } }
+                    .Load { fresh } => {
+                        if s.cfg.source(s.cfg.active) is .Some(i) {
+                            let _ = jobs.send(.Library { source: s.cfg.sources[i].clone(), fresh })
+                        } else { s.loading = false }
+                    }
+                    .Browse => { let _ = jobs.send(.Pick) }
+                    .Play { ix } => if ix < s.lib.channels.len() { p.play(s.lib.channels[ix]) }
+                    .Stop => p.stop()
+                    .Pause { on } => p.pause(on)
+                    .Set { name, value } => p.set(name, value)
+                }
+            }
+            w.invalidate()
+        }
+
+        // What the workers finished.
+        while true {
+            let .Ok(item) = done.try_recv() else { break }
+            match move item {
+                .Library { source, lib, note } => if source == s.cfg.active {
+                    s.take_library(move lib)
+                    if s.page == .Welcome { s.go(.Home) }
+                    if !note.is_empty() { s.say("Showing the saved list. $note") }
+                    let url = guide_url(s)
+                    if !url.is_empty() {
+                        s.guide_loading = true
+                        let _ = jobs.send(.Guide { source, url, keys: bloodlive.epg.keys(s.lib), now: s.now, fresh: s.renew })
+                    }
+                }
+                .Failed { source, why } => if source == s.cfg.active {
+                    s.loading = false
+                    if s.page == .Welcome {
+                        // A new source that never worked is not kept; the form still holds what was typed.
+                        if s.form.id == 0 {
+                            s.cfg.remove(source)
+                            if s.cfg.source(s.form.was).is_some() { s.cfg.active = s.form.was }
+                        }
+                        let _ = bloodlive.store.save(dirs, s.cfg)
+                        s.form.error = why
+                    } else { s.say(why) }
+                }
+                .Guide { source, guide, failed } => if source == s.cfg.active {
+                    s.take_guide(move guide)
+                    if failed { s.say("The guide could not be loaded.") }
+                }
+                .Logo { url, rgba, w: lw, h: lh, dark } => {
+                    let image = if rgba.len() > 0 { sh.upload_image(rgba.view_of(), lw, lh) } else { ui.ImageId.none() }
+                    s.logos.insert(url, Logo { image, w: lw.to_f32(), h: lh.to_f32(), ready: true, used: tick, dark })
+                }
+                .Picked { path } => if !path.is_empty() { s.form.kind = 1; s.form.url = path; s.form.error = "" }
+            }
+            w.invalidate()
+        }
+
+        let now = std.time.wall_ns() / 1_000_000_000
+        s.now = now
+        if now / 30 != minute { minute = now / 30; w.invalidate() }
+
+        // Playback state, and the newest picture.
+        let paint = false
+        if p.ready() {
+            if p.poll() { w.invalidate() }
+            if s.t - slow_at > 0.4 {
+                slow_at = s.t
+                p.measure()
+                let q = quality(p)
+                if q != s.quality || p.stalled != s.stalled || p.tracks.len() != s.tracks.len() {
+                    s.quality = q
+                    s.stalled = p.stalled
+                    s.tracks.clear()
+                    for t in p.tracks { s.tracks.push(t.clone()) }
+                    w.invalidate()
+                }
+            }
+            if s.current.is_some() && p.phase != s.phase { s.phase = p.phase; s.why = p.why.clone(); w.invalidate() }
+            if s.current.is_some() && s.phase == .Playing {
+                let dev = sh.pixel_size()
+                let scale = if vp.w > 0.0 && !dev.is_empty() { dev.w.to_f32() / vp.w } else { 1.0 }
+                let vw = (if s.full { vp.w } else { bloodlive.view.MINI_W }) * scale
+                let vh = (if s.full { vp.h } else { bloodlive.view.MINI_H }) * scale
+                // Above 1440p the copy costs more than the detail is worth.
+                let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
+                let pw = (vw * k).to_u64() / 16 * 16
+                if p.draw(pw, (vh * k * pw.to_f32() / (vw * k)).to_u64()) {
+                    let _ = sh.upload_external(VIDEO, p.pixels(), p.w, p.h_px, .Bgra8)
+                    paint = true
+                }
+            }
+        }
+
+        // The backdrop, thirty times a second while it can be seen.
+        if !s.full && s.cfg.backdrop < 2 {
+            let still = s.cfg.calm || shot
+            if sky_kind != s.cfg.backdrop || (!still && s.t - sky_at > 0.032) {
+                sky_at = s.t
+                sky_kind = s.cfg.backdrop
+                let at = if still { 21.0 } else { s.t.to_f32() + 21.0 }
+                if s.cfg.backdrop == 0 { bloodlive.fx.aurora(mut sky, at) } else { bloodlive.fx.silk(mut sky, at) }
+                let _ = sh.upload_external(SKY, sky.view_of(), bloodlive.fx.SKY_W, bloodlive.fx.SKY_H, .Bgra8)
+                paint = true
+            }
+        }
+
+        want_logos(mut s, mut sh, urls, tick)
+
+        // Anything that draws from the clock needs a fresh build each frame.
+        s.sparks.retain { k => s.t - k.born < bloodlive.fx.SPARK_LIFE }
+        let entering = !s.cfg.calm && s.age() < 1.7
+        let waiting = !s.cfg.calm && ((s.current.is_some() && (s.phase == .Opening || s.stalled)) || s.loading)
+        if entering || waiting || s.sparks.len() > 0 || s.toast_until > s.t - 0.1 || (s.full && s.t - s.stirred < 3.2) { w.invalidate() }
+
+        let busy = entering || waiting || s.sparks.len() > 0 || s.phase == .Playing || w.wants_frame()
+        for i in 0..16u64 { ev[i].kind = 0 }
+        // The built-in offscreen mode types a test script, so pictures do not listen to it.
+        open = if shot {
+            if posed {
+                // `--pointer 400x300` rests the mouse there; `--wheel 0x900` scrolls down that far.
+                let (mx, my) = pair("--pointer", 0, 0)
+                let (_, far) = pair("--wheel", 0, 0)
+                s.stirred = s.t
+                if mx > 0.0 {
+                    s.px = mx
+                    s.py = my
+                    w.input_with(mut s, ui.Input.Move { x: mx, y: my }, bloodlive.view.draw, bloodlive.on)
+                }
+                if far > 0.0 && tick == 60 { w.input_with(mut s, ui.Input.Wheel { x: wide * 0.6, y: tall * 0.6, dy: far, precise: true }, bloodlive.view.draw, bloodlive.on) }
+            }
+            w.input_with(mut s, ui.Input.Tick { now_ns: 1_000_000_000 + tick * 16_666_667 }, bloodlive.view.draw, bloodlive.on)
+            tick < frames
+        } else {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
+            sh.poll_inputs_with(if busy { 2 } else { 12 }, mut into, mut w, mut s, text, bloodlive.view.draw, bloodlive.on)
+        }
+        if !open { break }
+        // Pages are laid out from the window's size, so a new size needs a new build.
+        let size = w.vp()
+        if size.w != s.w || size.h != s.h {
+            s.w = size.w
+            s.h = size.h
+            w.invalidate()
+        }
+        for i in 0..16u64 {
+            let e = ev[i]
+            if e.kind == ui.engine.EV_MOVE || e.kind == ui.engine.EV_DOWN {
+                s.px = e.a.to_f32() / 16.0
+                s.py = e.b.to_f32() / 16.0
+                s.stirred = s.t
+                w.invalidate()
+                if e.kind == ui.engine.EV_DOWN && !s.cfg.calm { s.sparks.push(bloodlive.fx.Spark { x: s.px, y: s.py, born: s.t }) }
+            }
+            if e.kind == ui.engine.EV_KEY { s.stirred = s.t }
+        }
+
+        // The card under the pointer. A button inside a card leaves the card lit.
+        let over = w.hovered()
+        if over.is_none() { s.hot = ui.Rect.zero() } else if w.rect_of(over) is .Some(r) {
+            let inside = s.hot.w > 0.0 && r.w < s.hot.w && r.x >= s.hot.x - 1.0 && r.right() <= s.hot.right() + 1.0 && r.y >= s.hot.y - 1.0 && r.bottom() <= s.hot.bottom() + 1.0
+            if !inside { s.hot = r }
+        }
+
+        // Which rows the lists must build.
+        let page = ui.key("root").child("page")
+        if s.full {
+            if s.panel {
+                let r = (w.scroll_of(bloodlive.view.panel_id()) / bloodlive.view.PANEL_ROW).to_u64()
+                if r != s.row { s.row = r; w.invalidate() }
+            }
+        } else if s.page == .Live {
+            let r = (w.scroll_of(page.child("live").child("main").child(bloodlive.view.grid_key(s.shelf))) / (bloodlive.view.CARD_H + bloodlive.view.GAP)).to_u64()
+            if r != s.row { s.row = r; w.invalidate() }
+        } else if s.page == .Guide {
+            let r = (w.scroll_of(page.child("guide").child("body").child("lanes")) / bloodlive.view.LANE_H).to_u64()
+            if r != s.guide_row { s.guide_row = r; w.invalidate() }
+        }
+
+        let kind = w.step_host_with(s, mut sh, bloodlive.view.draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        } else if paint {
+            let _ = sh.present(mut w, ui.engine.FrameKind.Paint, w.wants_frame())
+        }
+    }
+    if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else { let _ = bloodlive.store.save(dirs, s.cfg) }
+    p.close()
+    sh.close()
+    // A worker may still be waiting for a slow server or an open file dialog; nothing it could
+    // finish is wanted any more.
+    std.sys.Process.exit(0)
+    0
+}

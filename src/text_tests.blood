@@ -1,0 +1,26 @@
+namespace bloodlive.text
+
+test "case folding search" {
+    assert has("BBC One HD", "one")
+    assert has("BBC One HD", "")
+    assert !has("BBC", "bbc one")
+    assert lower("BBC é") == "bbc é"
+}
+
+test "escape keeps only unreserved bytes" {
+    assert escape("a b&c=é/~") == "a%20b%26c%3D%C3%A9%2F~"
+}
+
+test "initials stand in for logos" {
+    assert initials("BBC One") == "BO"
+    assert initials("Arte") == "AR"
+    assert initials("[HD] 3sat") == "H3"
+    assert initials("") == "TV"
+}
+
+test "grouped and clip" {
+    assert grouped(0) == "0"
+    assert grouped(1234567) == "1,234,567"
+    assert clip("héllo", 2) == "h…"
+    assert clip("ok", 8) == "ok"
+}

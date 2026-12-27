@@ -1,0 +1,45 @@
+namespace bloodlive.epg
+
+priv fn library() -> bloodlive.m3u.Library {
+    bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1 tvg-id=\"One.UK\",One\nhttp://a/1\n#EXTINF:-1,Second Channel\nhttp://a/2\n")
+}
+
+test "times carry their zone" {
+    assert when("19700101000000 +0000") is .Some(0)
+    assert when("20261227180000 +0100") is .Some(1798390800)
+    assert when("202612271700") is .Some(1798390800)
+    assert when("soon") is .None
+}
+
+test "programmes land in id and display-name lanes, in order, split across chunks" {
+    let doc = "<?xml version=\"1.0\"?><tv><channel id=\"one.uk\"><display-name>One</display-name></channel><channel id=\"x2\"><display-name>Second channel</display-name></channel><channel id=\"zz\"><display-name>Nope</display-name></channel><programme start=\"19700101020000 +0000\" stop=\"19700101030000 +0000\" channel=\"one.uk\"><title>Later &amp; more</title></programme><programme start=\"19700101010000 +0000\" stop=\"19700101020000 +0000\" channel=\"one.uk\"><title lang=\"en\">Early</title><desc><![CDATA[About <it>]]></desc></programme><programme start=\"19700101010000 +0000\" stop=\"19700101020000 +0000\" channel=\"x2\"><title>B</title></programme><programme start=\"19700101010000 +0000\" stop=\"19700101020000 +0000\" channel=\"zz\"><title>C</title></programme><programme start=\"19700109010000 +0000\" stop=\"19700109020000 +0000\" channel=\"x2\"><title>Next week</title></programme></tv>"
+    let lib = library()
+    let r = Reader.new(keys(lib), 0, 86400)
+    let bytes = std.bytes.of_str(doc)
+    loop (at: u64 = 0) {
+        if at >= bytes.len() { break }
+        let end = std.num.min(at + 7, bytes.len())
+        r.push(bytes.view_of()[at..end])
+        continue(end)
+    }
+    let g = r.finish()
+    let .Some(one) = g.lane(lib.channels[0]) else { assert false; return }
+    assert g.lanes[one].len() == 2
+    assert g.lanes[one][0].title == "Early"
+    assert g.lanes[one][0].about == "About <it>"
+    assert g.lanes[one][1].title == "Later & more"
+    let .Some(two) = g.lane(lib.channels[1]) else { assert false; return }
+    assert g.lanes[two].len() == 1
+    assert on_at(g.lanes[one], 3600) is .Some(0)
+    assert on_at(g.lanes[one], 7200) is .Some(1)
+    assert on_at(g.lanes[one], 20000) is .None
+    assert on_at(g.lanes[one], 5) is .None
+}
+
+test "a damaged guide keeps what it had" {
+    let r = Reader.new(keys(library()), 0, 86400)
+    r.push(std.bytes.of_str("<tv><programme start=\"19700101010000 +0000\" stop=\"19700101020000 +0000\" channel=\"one.uk\"><title>Kept</title></programme><prog <<<"))
+    let g = r.finish()
+    assert g.lanes.len() == 1
+    assert g.lanes[0][0].title == "Kept"
+}

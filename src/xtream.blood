@@ -1,0 +1,71 @@
+/// Xtream Codes accounts: the `player_api.php` JSON that lists live channels and their categories.
+namespace bloodlive.xtream
+
+pub struct Account { pub server: str, pub user: str, pub pass: str }
+
+/// The panel answered with something other than a channel list, usually a refused login.
+@derive(Copy, Eq, Show)
+pub struct Refused {}
+
+/// `http://host:port` from whatever was typed: a scheme is added, a path or trailing slash dropped.
+pub fn server_root(typed: str) -> str {
+    let s = typed.trim()
+    let full = if s.starts_with("http://") || s.starts_with("https://") { s.clone() } else { "http://$s" }
+    let host = (full.find("://") ?? 0) + 3
+    let end = full.find_from("/", host) ?? full.len()
+    full[0..end].clone()
+}
+
+priv fn query(a: Account) -> str {
+    "username=${bloodlive.text.escape(a.user)}&password=${bloodlive.text.escape(a.pass)}"
+}
+
+pub fn categories_url(a: Account) -> str { "${server_root(a.server)}/player_api.php?${query(a)}&action=get_live_categories" }
+pub fn streams_url(a: Account) -> str { "${server_root(a.server)}/player_api.php?${query(a)}&action=get_live_streams" }
+pub fn guide_url(a: Account) -> str { "${server_root(a.server)}/xmltv.php?${query(a)}" }
+
+pub fn stream_url(a: Account, id: str) -> str {
+    "${server_root(a.server)}/live/${bloodlive.text.escape(a.user)}/${bloodlive.text.escape(a.pass)}/$id.ts"
+}
+
+/// A field as text whether the panel sent a string or a number; panels disagree about ids.
+priv fn field(v: std.json.Value, key: str) -> str {
+    let .Some(f) = v.get_view(key) else { return "" }
+    if f.as_str() is .Some(s) { return s }
+    if f.as_i64() is .Some(n) { return "$n" }
+    ""
+}
+
+/// Builds the channel library. A panel that refuses the login answers with an object, not a list,
+/// which reads as `Refused`.
+pub fn parse(a: Account, categories: str, streams: str) -> bloodlive.m3u.Library fails { Refused } {
+    let lib = bloodlive.m3u.Library { epg: guide_url(a) }
+    let index: Map<str, u64> = Map.new()
+    let names: Map<str, str> = Map.new()
+    if (try std.json.Value.parse(categories)) is .Ok(cats) {
+        for i in 0..cats.len() {
+            let .Some(c) = cats.at_view(i) else { break }
+            names.insert(field(c, "category_id"), field(c, "category_name"))
+        }
+    }
+    let .Ok(list) = try std.json.Value.parse(streams) else { fail Refused {} }
+    if !list.is_array() { fail Refused {} }
+    for i in 0..list.len() {
+        let .Some(s) = list.at_view(i) else { break }
+        let id = field(s, "stream_id")
+        if id.is_empty() { continue }
+        let name = field(s, "name").trim()
+        let cat = field(s, "category_id")
+        let group = names.lookup(cat) ?? "Other"
+        let g = lib.group(mut index, if group.is_empty() { "Other" } else { group })
+        lib.groups[g].count += 1
+        lib.channels.push(bloodlive.m3u.Channel {
+            name: if name.is_empty() { "Channel $id" } else { name }
+            url: stream_url(a, id)
+            logo: field(s, "stream_icon")
+            tvg: field(s, "epg_channel_id")
+            group: g
+        })
+    }
+    lib
+}

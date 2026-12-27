@@ -1,0 +1,63 @@
+/// Downloads through the system's `curl`, which brings the platform's TLS and certificates.
+/// Blood's own TLS is unaudited, and playlist addresses carry passwords.
+namespace bloodlive.net
+
+@derive(Eq, Show)
+pub struct Failed { pub why: str }
+
+priv fn quoted(s: str) -> str {
+    let out: str = "\""
+    for c in s.chars() {
+        if c == 34 || c == 92 { out.push("\\") }
+        if c >= 32 { bloodlive.text.push_char(mut out, c) }
+    }
+    out.push("\"")
+    out
+}
+
+/// curl's settings for one download. They go to its standard input, so an address with a password
+/// in it never shows in a process list.
+pub fn config(url: str, dest: str, limit: u64, seconds: u64) -> str {
+    "url = ${quoted(url)}\noutput = ${quoted(dest)}\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nlocation\nfail\nsilent\ncompressed\ngloboff\nuser-agent = \"BloodLive/0.1\"\nconnect-timeout = 15\nmax-time = $seconds\nmax-filesize = $limit\n"
+}
+
+/// What went wrong, in words, from curl's exit status.
+pub fn reason(code: u8) -> str {
+    match code {
+        3 => "That address is not valid."
+        1 => "Only http and https addresses are supported."
+        5 | 6 => "The server name could not be found."
+        7 => "The server refused the connection."
+        22 => "The server said no. Check the address and your login."
+        28 => "The server took too long to answer."
+        35 | 51 | 53 | 58 | 60 => "The secure connection could not be verified."
+        63 => "The file is too large."
+        _ => "The download failed (curl error $code)."
+    }
+}
+
+pub fn fetch(url: str, dest: str, limit: u64, seconds: u64) needs { std.sys.Process, std.sys.Fs } fails { Failed } {
+    let part = "$dest.part"
+    let cmd = std.sys.command("curl")
+    cmd.args.push("--disable")
+    cmd.args.push("--config")
+    cmd.args.push("-")
+    let exit = try {
+        let child = std.sys.spawn_stdin(cmd)?
+        // A failed write means curl left early; its exit status says why.
+        let _ = try child.write_all(std.bytes.of_str(config(url, part, limit, seconds)))
+        child.close_exit()?
+    } catch {
+        _ => { fail Failed { why: "curl could not be started. Install curl and try again." } }
+    }
+    match exit {
+        .Code { code } => if code != 0 {
+            let _ = try std.sys.Fs.remove(part)
+            fail Failed { why: reason(code) }
+        }
+        _ => { fail Failed { why: "The download was interrupted." } }
+    }
+    try { std.sys.Fs.rename(part, dest)? } catch {
+        _ => { fail Failed { why: "The download could not be saved." } }
+    }
+}

@@ -1,0 +1,20 @@
+namespace bloodlive.fx
+
+test "decrypted text ends as the text" {
+    assert decrypted("BBC One", 1.0) == "BBC One"
+    assert decrypted("BBC One", 0.0).len() == 7
+    assert decrypted("BBC One", 0.0) != "BBC One"
+}
+
+test "list items arrive in order and all finish" {
+    assert rise(0.1, 0) > rise(0.1, 2)
+    assert rise(0.9, 9) == 1.0
+    assert count_up(500, 2.0) == 500
+}
+
+test "backdrops fill every pixel opaque" {
+    let px: Vec<u8> = Vec.filled<u8>(SKY_W * SKY_H * 4, 0u8)
+    aurora(mut px, 3.0)
+    silk(mut px, 3.0)
+    for i in 0..(SKY_W * SKY_H) { assert px[i * 4 + 3] == 255 }
+}

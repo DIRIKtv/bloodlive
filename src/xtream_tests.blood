@@ -1,0 +1,25 @@
+namespace bloodlive.xtream
+
+test "server root accepts what people paste" {
+    assert server_root("tv.example:8080") == "http://tv.example:8080"
+    assert server_root(" https://tv.example/get.php?x=1 ") == "https://tv.example"
+    assert server_root("http://tv.example:80/") == "http://tv.example:80"
+}
+
+test "streams join their categories, ids may be numbers or strings" {
+    let a = Account { server: "tv.example", user: "a b", pass: "p/w" }
+    let cats = "[{\"category_id\":\"7\",\"category_name\":\"News\"}]"
+    let streams = "[{\"stream_id\":12,\"name\":\"One\",\"category_id\":\"7\",\"epg_channel_id\":\"one.uk\",\"stream_icon\":\"http://l/1.png\"},{\"stream_id\":\"13\",\"name\":\"\",\"category_id\":null}]"
+    let lib = parse(a, cats, streams)?
+    assert lib.channels.len() == 2
+    assert lib.channels[0].url == "http://tv.example/live/a%20b/p%2Fw/12.ts"
+    assert lib.channels[0].tvg == "one.uk"
+    assert lib.groups[lib.channels[0].group].name == "News"
+    assert lib.channels[1].name == "Channel 13"
+    assert lib.groups[lib.channels[1].group].name == "Other"
+}
+
+test "a refused login is an error, not an empty library" {
+    let a = Account { server: "tv.example", user: "a", pass: "b" }
+    assert (try parse(a, "", "{\"user_info\":{\"auth\":0}}")).is_err()
+}

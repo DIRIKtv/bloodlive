@@ -1,0 +1,24 @@
+#!/bin/sh
+# Draws the app's pages offscreen with a made-up profile and checks the pictures: smoke.sh EXE
+# With ffmpeg installed it also plays a clip, which proves libmpv loads and frames reach the screen.
+set -eu
+exe=$1
+cd "$(dirname "$0")/.."
+py=$(command -v python3 || command -v python)
+"$py" tools/demo.py
+if command -v ffmpeg > /dev/null; then
+    ffmpeg -v error -y -f lavfi -i "gradients=s=1280x720:r=25:d=60:c0=0x5227ff:c1=0xff5c7a:c2=0xffb27a:n=3:speed=0.02" -c:v mpeg2video -q:v 4 .demo/www/clip.ts
+fi
+(cd .demo/www && exec "$py" -m http.server 8777 --bind 127.0.0.1) > /dev/null 2>&1 &
+server=$!
+trap 'kill $server 2> /dev/null || true' EXIT
+sleep 1
+BLOODLIVE_HOME="$PWD/.demo"
+command -v cygpath > /dev/null && BLOODLIVE_HOME=$(cygpath -w "$BLOODLIVE_HOME")
+export BLOODLIVE_HOME
+sh tools/shots.sh "$exe" shots home live guide settings welcome search
+pages="home live guide settings welcome search"
+if [ -f .demo/www/clip.ts ]; then sh tools/shots.sh "$exe" shots player; pages="$pages player"
+    grep "playing: 720p" shots/player.log || { cat shots/player.log; echo "The clip did not play"; exit 1; }
+fi
+"$py" tools/look.py $(for p in $pages; do echo "shots/$p.png"; done)

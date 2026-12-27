@@ -1,0 +1,533 @@
+/// What the window shows and how messages change it. Nothing here touches the disk, the network or
+/// mpv: those are queued as `Act`s for the main loop.
+namespace bloodlive
+
+@derive(Copy, Eq)
+pub enum Page { Welcome, Home, Live, Guide, Settings }
+
+/// Which channels the Live page lists.
+@derive(Copy, Eq)
+pub enum Shelf { All, Favorites, Recents, Group(u64) }
+
+@derive(Copy, Eq)
+pub enum Menu { None, Audio, Subs, Aspect }
+
+pub enum Msg {
+    Go(Page)
+    Pick(Shelf)
+    Play(u64)
+    Favorite(u64)
+    Leave
+    Expand
+    Stop
+    TogglePause
+    Step(i64)
+    Volume(f32)
+    Louder(i64)
+    Mute
+    Fullscreen
+    Escape
+    Panel
+    OpenMenu(Menu)
+    Track { kind: str, id: str }
+    Aspect(u64)
+    Retry
+    Find
+    CloseFind
+    Query(str)
+    Move(i64)
+    Accept
+    Shift(i64)
+    FormKind(u64)
+    FormName(str)
+    FormUrl(str)
+    FormUser(str)
+    FormPass(str)
+    FormEpg(str)
+    Browse
+    Connect
+    FreeList
+    Use(u64)
+    Refresh
+    Edit(u64)
+    Remove(u64)
+    Backdrop(u64)
+    Calm(bool)
+    Software(bool)
+    Dismiss
+    Nothing
+}
+
+pub enum Act {
+    Save
+    Load { fresh: bool }
+    Play { ix: u64 }
+    Stop
+    Pause { on: bool }
+    Set { name: str, value: str }
+    Browse
+}
+
+/// A channel logo on its way to the screen. `image` is empty until it is ready.
+pub struct Logo { pub image: ui.ImageId, pub w: f32 = 0.0, pub h: f32 = 0.0, pub ready: bool = false, pub dark: bool = false, pub used: u64 = 0 }
+
+pub struct Form {
+    /// The source being edited, or 0 for a new one.
+    pub id: u64 = 0
+    /// The source that was in use, to go back to when a new one does not work.
+    pub was: u64 = 0
+    /// 0 address, 1 file, 2 Xtream login.
+    pub kind: u64 = 0
+    pub name: str = ""
+    pub url: str = ""
+    pub user: str = ""
+    pub pass: str = ""
+    pub epg: str = ""
+    pub error: str = ""
+}
+
+pub struct State {
+    pub cfg: bloodlive.store.Config
+    pub lib: bloodlive.m3u.Library = bloodlive.m3u.Library {}
+    pub guide: bloodlive.epg.Guide = bloodlive.epg.Guide {}
+    /// Each channel's guide lane.
+    pub lanes: Vec<Option<u64>> = []
+    pub by_url: Map<str, u64> = Map.new()
+    pub favorites: Vec<u64> = []
+    pub recents: Vec<u64> = []
+    /// Channels with something in the guide, favourites first.
+    pub guided: Vec<u64> = []
+    /// Groups by size, largest first.
+    pub top: Vec<u64> = []
+
+    pub page: Page = .Home
+    pub shelf: Shelf = .All
+    pub shown: Vec<u64> = []
+    /// When this page or shelf appeared, in seconds on the animation clock.
+    pub since: f64 = 0.0
+    pub t: f64 = 0.0
+    pub row: u64 = 0
+    pub guide_row: u64 = 0
+    /// Left edge of the guide, seconds since 1970.
+    pub guide_from: i64 = 0
+
+    pub now: i64 = 0
+    pub zone: i64 = 0
+    pub w: f32 = 1280.0
+    pub h: f32 = 800.0
+    pub px: f32 = -1.0
+    pub py: f32 = -1.0
+    /// The card under the pointer, in window coordinates.
+    pub hot: ui.Rect = ui.Rect.zero()
+    pub sparks: Vec<bloodlive.fx.Spark> = []
+
+    pub finding: bool = false
+    pub query: str = ""
+    pub hits: Vec<u64> = []
+    pub cursor: u64 = 0
+
+    pub logos: Map<str, Logo> = Map.new()
+    pub sky: ui.ImageId
+    pub video: ui.ImageId
+
+    pub current: Option<u64> = .None
+    pub full: bool = false
+    pub tuned: f64 = 0.0
+    pub phase: bloodlive.player.Phase = .Idle
+    pub why: str = ""
+    pub stalled: bool = false
+    pub paused: bool = false
+    pub quality: str = ""
+    pub tracks: Vec<bloodlive.player.Track> = []
+    pub volume: u64 = 80
+    pub muted: bool = false
+    pub aspect: u64 = 0
+    pub menu: Menu = .None
+    pub panel: bool = false
+    pub fullscreen: bool = false
+    /// Last time the pointer moved or a key was pressed, for hiding the player's controls.
+    pub stirred: f64 = 0.0
+    pub has_player: bool = true
+
+    pub loading: bool = false
+    pub guide_loading: bool = false
+    pub toast: str = ""
+    pub toast_until: f64 = 0.0
+    pub form: Form = Form {}
+    pub removing: u64 = 0
+    /// The next guide load skips the saved copy too.
+    pub renew: bool = false
+    pub todo: Vec<Act> = []
+}
+
+pub const FREE_LIST: str = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
+pub const VERSION: str = "0.1.0"
+pub const ASPECTS: [str; 4] = ["Fit", "16:9", "4:3", "Fill"]
+
+/// Seconds since the page appeared; large when motion is reduced, so everything has arrived.
+pub fn State.age(s: State) -> f32 { if s.cfg.calm { 99.0 } else { (s.t - s.since).to_f32() } }
+
+pub fn State.controls(s: State) -> bool {
+    s.phase != .Playing || s.paused || s.panel || s.menu != .None || s.t - s.stirred < 2.8
+}
+
+pub fn State.playing_now(s: State, ix: u64) -> Option<view bloodlive.epg.Programme> {
+    if ix >= s.lanes.len() { return .None }
+    let .Some(lane) = s.lanes[ix] else { return .None }
+    let .Some(at) = bloodlive.epg.on_at(s.guide.lanes[lane], s.now) else { return .None }
+    s.guide.lanes[lane].get_view(at)
+}
+
+pub fn State.next_up(s: State, ix: u64) -> Option<view bloodlive.epg.Programme> {
+    if ix >= s.lanes.len() { return .None }
+    let .Some(lane) = s.lanes[ix] else { return .None }
+    let .Some(at) = bloodlive.epg.on_at(s.guide.lanes[lane], s.now) else { return .None }
+    s.guide.lanes[lane].get_view(at + 1)
+}
+
+/// "18:05" in the viewer's zone.
+pub fn State.clock(s: State, at: i64) -> str {
+    let day = ((at + s.zone) % 86400 + 86400) % 86400
+    let h = day / 3600
+    let m = day / 60 % 60
+    let hh = if h < 10 { "0$h" } else { "$h" }
+    let mm = if m < 10 { "0$m" } else { "$m" }
+    "$hh:$mm"
+}
+
+pub fn State.is_favorite(s: State, ix: u64) -> bool { s.cfg.is_favorite(s.lib.channels[ix].url) }
+
+pub fn State.say(mut s: State, what: str) {
+    s.toast = what.clone()
+    s.toast_until = s.t + 4.0
+}
+
+pub fn State.go(mut s: State, p: Page) {
+    if s.page != p { s.since = s.t; s.hot = ui.Rect.zero() }
+    s.page = p
+    s.row = 0
+}
+
+/// Recomputes the lists derived from favourites and history.
+pub fn State.sort_shelves(mut s: State) {
+    s.favorites.clear()
+    s.recents.clear()
+    for u in s.cfg.favorites { if s.by_url.lookup(u) is .Some(ix) { s.favorites.push(ix) } }
+    for u in s.cfg.recents { if s.by_url.lookup(u) is .Some(ix) { s.recents.push(ix) } }
+    if s.shelf == .Favorites || s.shelf == .Recents { s.fill() }
+}
+
+/// Lists the channels of the chosen shelf.
+pub fn State.fill(mut s: State) {
+    s.shown.clear()
+    match s.shelf {
+        .Favorites => for ix in s.favorites { s.shown.push(ix) }
+        .Recents => for ix in s.recents { s.shown.push(ix) }
+        .All => for ix in 0..s.lib.channels.len() { s.shown.push(ix) }
+        .Group(g) => for ix in 0..s.lib.channels.len() { if s.lib.channels[ix].group == g { s.shown.push(ix) } }
+    }
+}
+
+pub fn State.take_library(mut s: State, move lib: bloodlive.m3u.Library) {
+    // The channel on screen may have moved; find it again by address.
+    let was: str = ""
+    if s.current is .Some(ix) { if ix < s.lib.channels.len() { was = s.lib.channels[ix].url.clone() } }
+    s.lib = move lib
+    s.by_url = Map.new()
+    for ix in 0..s.lib.channels.len() { s.by_url.insert(s.lib.channels[ix].url.clone(), ix) }
+    if s.current.is_some() { s.current = s.by_url.lookup(was) }
+    s.top.clear()
+    for g in 0..s.lib.groups.len() { s.top.push(g) }
+    let sizes: Vec<u64> = []
+    for g in s.lib.groups { sizes.push(g.count) }
+    s.top.sort_by { a, b => if sizes[a] > sizes[b] { Ordering.Less } else if sizes[a] < sizes[b] { Ordering.Greater } else { Ordering.Equal } }
+    s.guide = bloodlive.epg.Guide {}
+    s.lanes.clear()
+    s.guided.clear()
+    s.shelf = .All
+    s.loading = false
+    s.since = s.t
+    s.row = 0
+    s.sort_shelves()
+    s.fill()
+}
+
+pub fn State.take_guide(mut s: State, move g: bloodlive.epg.Guide) {
+    s.guide = move g
+    s.lanes.clear()
+    s.guided.clear()
+    for c in s.lib.channels { s.lanes.push(s.guide.lane(c)) }
+    let seen: Map<u64, bool> = Map.new()
+    for ix in s.favorites { if s.lanes[ix].is_some() { s.guided.push(ix); seen.insert(ix, true) } }
+    for ix in 0..s.lanes.len() { if s.lanes[ix].is_some() && !seen.contains(ix) { s.guided.push(ix) } }
+    s.guide_loading = false
+    s.renew = false
+}
+
+pub fn State.search(mut s: State) {
+    s.hits.clear()
+    s.cursor = 0
+    let q = bloodlive.text.lower(s.query.trim())
+    if q.is_empty() {
+        for ix in s.recents { if s.hits.len() < 8 { s.hits.push(ix) } }
+        return
+    }
+    // Names that start with the query come first.
+    for pass in 0..2u64 {
+        for ix in 0..s.lib.channels.len() {
+            if s.hits.len() >= 60 { return }
+            let name = bloodlive.text.lower(s.lib.channels[ix].name)
+            let head = name.starts_with(q)
+            if (pass == 0 && head) || (pass == 1 && !head && bloodlive.text.has(name, q)) { s.hits.push(ix) }
+        }
+    }
+}
+
+pub fn State.tune(mut s: State, ix: u64) {
+    if ix >= s.lib.channels.len() { return }
+    if !s.has_player { s.say("Playback needs libmpv, which is not installed."); return }
+    s.current = .Some(ix)
+    s.full = true
+    s.finding = false
+    s.menu = .None
+    s.tuned = s.t
+    s.stirred = s.t
+    s.quality = ""
+    s.tracks.clear()
+    s.phase = .Opening
+    s.paused = false
+    s.cfg.watched(s.lib.channels[ix].url)
+    s.sort_shelves()
+    s.todo.push(.Play { ix })
+    s.todo.push(.Save)
+}
+
+/// The channel `by` places away from the current one, in the list it was picked from.
+priv fn State.neighbour(s: State, by: i64) -> Option<u64> {
+    let .Some(now) = s.current else { return .None }
+    let n = s.shown.len()
+    if n == 0 { return .None }
+    let at: u64 = 0
+    for i in 0..n { if s.shown[i] == now { at = i } }
+    let to = (at.to_i64() + by + n.to_i64()) % n.to_i64()
+    .Some(s.shown[to.to_u64()])
+}
+
+priv fn State.submit(mut s: State) {
+    s.form.error = ""
+    let url = s.form.url.trim()
+    let name = s.form.name.trim()
+    if url.is_empty() { s.form.error = if s.form.kind == 1 { "Choose a playlist file first." } else { "Enter an address first." }; return }
+    if s.form.kind == 2 && (s.form.user.trim().is_empty() || s.form.pass.is_empty()) {
+        s.form.error = "Enter your username and password."
+        return
+    }
+    if s.form.kind == 0 && !url.contains("://") { url = "http://$url" }
+    if name.is_empty() {
+        name = match s.form.kind {
+            1 => bloodlive.file_name(url)
+            _ => bloodlive.host_name(url)
+        }
+    }
+    let kind = match s.form.kind { 1 => "file", 2 => "xtream", _ => "m3u" }
+    let made = bloodlive.store.Source {
+        id: s.form.id, name, kind, url
+        user: if s.form.kind == 2 { s.form.user.trim() } else { "" }
+        pass: if s.form.kind == 2 { s.form.pass.clone() } else { "" }
+        epg: s.form.epg.trim()
+    }
+    s.form.was = s.cfg.active
+    if s.cfg.source(s.form.id) is .Some(i) {
+        s.cfg.active = s.form.id
+        s.cfg.sources[i] = made
+    } else { let _ = s.cfg.add(made) }
+    s.loading = true
+    s.todo.push(.Save)
+    s.todo.push(.Load { fresh: false })
+}
+
+pub fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+/// "tv.example.com" from an address, never the login some addresses carry.
+pub fn host_name(url: str) -> str {
+    let at = (url.find("://") ?? 0)
+    let from = if at == 0 { 0 } else { at + 3 }
+    let end = url.find_from("/", from) ?? url.len()
+    for i in from..end { if url.byte(i) == '@' { from = i + 1 } }
+    for i in from..end { if url.byte(i) == ':' { end = i; break } }
+    if end <= from { "Playlist" } else { url[from..end].clone() }
+}
+
+/// Applies one message. Effects are queued in `todo`; only focus and full screen go through `cmds`.
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.stirred = s.t
+    match move msg {
+        .Go(p) => {
+            s.removing = 0
+            if p == .Welcome { s.form = Form {} }
+            if p == .Guide { s.guide_from = s.now - s.now % 1800 - 1800; s.guide_row = 0 }
+            s.go(p)
+        }
+        .Pick(shelf) => {
+            if s.page != .Live { s.go(.Live) }
+            if s.shelf != shelf { s.since = s.t }
+            s.shelf = shelf
+            s.row = 0
+            s.hot = ui.Rect.zero()
+            s.fill()
+        }
+        .Play(ix) => {
+            if s.current is .Some(now) {
+                if now == ix && s.phase != .Failed && s.phase != .Idle { s.full = true; s.finding = false; return move cmds }
+            }
+            s.tune(ix)
+        }
+        .Favorite(ix) => {
+            if ix < s.lib.channels.len() {
+                let url = s.lib.channels[ix].url.clone()
+                s.cfg.toggle_favorite(url)
+                s.sort_shelves()
+                s.todo.push(.Save)
+            }
+        }
+        .Leave => {
+            s.full = false
+            s.panel = false
+            s.menu = .None
+            s.hot = ui.Rect.zero()
+            if s.fullscreen { s.fullscreen = false; cmds.fullscreen() }
+            if s.phase == .Failed { s.current = .None; s.phase = .Idle; s.todo.push(.Stop) }
+        }
+        .Expand => { s.full = true }
+        .Stop => {
+            s.full = false
+            s.current = .None
+            s.phase = .Idle
+            s.todo.push(.Stop)
+            if s.fullscreen { s.fullscreen = false; cmds.fullscreen() }
+        }
+        .TogglePause => if s.current.is_some() && s.phase == .Playing {
+            s.paused = !s.paused
+            let on = s.paused
+            s.todo.push(.Pause { on })
+        }
+        .Step(by) => if s.neighbour(by) is .Some(ix) { let full = s.full; s.tune(ix); s.full = full }
+        .Volume(x) => {
+            s.volume = (bloodlive.fx.clamp(x) * 100.0 + 0.5).to_u64()
+            s.muted = false
+            s.cfg.loud = .Some(s.volume)
+            s.todo.push(.Set { name: "volume", value: "${s.volume}" })
+            s.todo.push(.Set { name: "mute", value: "no" })
+        }
+        .Louder(by) => {
+            let v = std.num.clamp(s.volume.to_i64() + by, 0, 100).to_u64()
+            s.volume = v
+            s.cfg.loud = .Some(v)
+            s.todo.push(.Set { name: "volume", value: "$v" })
+            s.todo.push(.Save)
+        }
+        .Mute => {
+            s.muted = !s.muted
+            s.todo.push(.Set { name: "mute", value: if s.muted { "yes" } else { "no" } })
+        }
+        .Fullscreen => if s.full { s.fullscreen = !s.fullscreen; cmds.fullscreen() }
+        .Escape => {
+            if s.finding { s.finding = false }
+            else if s.menu != .None { s.menu = .None }
+            else if s.panel { s.panel = false }
+            else if s.full && s.fullscreen { s.fullscreen = false; cmds.fullscreen() }
+            else if s.full { return on(mut s, .Leave, move cmds) }
+            else if s.page == .Welcome && s.cfg.sources.len() > 0 { s.go(.Settings) }
+        }
+        .Panel => { s.panel = !s.panel; s.menu = .None; s.row = 0 }
+        .OpenMenu(m) => { s.menu = if s.menu == m { .None } else { m } }
+        .Track { kind, id } => {
+            for i in 0..s.tracks.len() { if s.tracks[i].kind == kind { s.tracks[i].on = s.tracks[i].id == id } }
+            s.todo.push(.Set { name: if kind == "sub" { "sid" } else { "aid" }, value: id })
+            s.menu = .None
+        }
+        .Aspect(a) => {
+            s.aspect = a
+            s.menu = .None
+            s.todo.push(.Set { name: "video-aspect-override", value: match a { 1 => "16:9", 2 => "4:3", _ => "-1" } })
+            s.todo.push(.Set { name: "panscan", value: if a == 3 { "1.0" } else { "0.0" } })
+        }
+        .Retry => if s.current is .Some(ix) { s.tune(ix) }
+        .Find => if s.lib.channels.len() > 0 {
+            s.finding = true
+            s.query = ""
+            s.search()
+            cmds.focus(bloodlive.view.find_field())
+        }
+        .CloseFind => { s.finding = false }
+        .Query(q) => { s.query = q; s.search() }
+        .Move(by) => if s.hits.len() > 0 {
+            let n = s.hits.len().to_i64()
+            s.cursor = ((s.cursor.to_i64() + by + n) % n).to_u64()
+        }
+        .Accept => {
+            if s.finding { if s.cursor < s.hits.len() { let ix = s.hits[s.cursor]; s.tune(ix) } }
+            else if s.page == .Welcome && !s.loading { s.submit() }
+        }
+        .Shift(by) => { s.guide_from += by }
+        .FormKind(k) => { s.form.kind = k; s.form.url = ""; s.form.error = "" }
+        .FormName(x) => { s.form.name = x }
+        .FormUrl(x) => { s.form.url = x; s.form.error = "" }
+        .FormUser(x) => { s.form.user = x; s.form.error = "" }
+        .FormPass(x) => { s.form.pass = x; s.form.error = "" }
+        .FormEpg(x) => { s.form.epg = x }
+        .Browse => { s.todo.push(.Browse) }
+        .Connect => if !s.loading { s.submit() }
+        .FreeList => if !s.loading {
+            s.form = Form { name: "Free-TV", url: FREE_LIST.clone() }
+            s.submit()
+        }
+        .Use(id) => if s.cfg.active != id {
+            s.cfg.active = id
+            s.loading = true
+            s.todo.push(.Save)
+            s.todo.push(.Load { fresh: false })
+        }
+        .Refresh => if !s.loading { s.loading = true; s.renew = true; s.todo.push(.Load { fresh: true }) }
+        .Edit(id) => if s.cfg.source(id) is .Some(i) {
+            let x = s.cfg.sources[i].clone()
+            s.form = Form {
+                id, kind: match x.kind { "file" => 1, "xtream" => 2, _ => 0 }
+                name: x.name, url: x.url, user: x.user, pass: x.pass, epg: x.epg
+            }
+            s.removing = 0
+            s.go(.Welcome)
+        }
+        .Remove(id) => {
+            // The first press asks, the second one does it.
+            if s.removing != id { s.removing = id } else {
+                s.removing = 0
+                let was = s.cfg.active
+                s.cfg.remove(id)
+                s.todo.push(.Save)
+                if s.cfg.sources.is_empty() {
+                    s.take_library(bloodlive.m3u.Library {})
+                    s.current = .None
+                    s.phase = .Idle
+                    s.todo.push(.Stop)
+                    s.form = Form {}
+                    s.go(.Welcome)
+                } else if was != s.cfg.active { s.loading = true; s.todo.push(.Load { fresh: false }) }
+            }
+        }
+        .Backdrop(b) => { s.cfg.backdrop = b; s.todo.push(.Save) }
+        .Calm(c) => { s.cfg.calm = c; s.todo.push(.Save) }
+        .Software(x) => {
+            s.cfg.software = x
+            s.todo.push(.Set { name: "hwdec", value: if x { "no" } else { "auto-copy-safe" } })
+            s.todo.push(.Save)
+        }
+        .Dismiss => { s.toast_until = 0.0 }
+        .Nothing => {}
+    }
+    move cmds
+}

@@ -1,0 +1,54 @@
+namespace bloodlive.store
+
+priv fn src(name: str) -> Source { Source { id: 0, name: name.clone(), kind: "m3u", url: "http://a/$name" } }
+
+test "settings survive a restart" {
+    provide { std.sys.MemFs } {
+        let d = Dirs { config: "/c", cache: "/c/cache" }
+        prepare(d)
+        let c = Config {}
+        assert c.add(src("one")) == 1
+        assert c.add(src("two")) == 2
+        c.toggle_favorite("http://x")
+        c.watched("http://x")
+        c.watched("http://y")
+        c.watched("http://x")
+        assert save(d, c)
+        let back = load(d)
+        assert back == c
+        assert back.recents.len() == 2
+        assert back.recents[0] == "http://x"
+        assert back.volume() == 80
+    }
+}
+
+test "a damaged file is set aside" {
+    provide { std.sys.MemFs } {
+        let d = Dirs { config: "/c", cache: "/c/cache" }
+        prepare(d)
+        std.sys.write_text("/c/settings.json", "{\"sources\": [")?
+        assert load(d) == Config {}
+        assert std.sys.Fs.exists("/c/settings.json.damaged")?
+    }
+}
+
+test "older files without newer settings still load" {
+    provide { std.sys.MemFs } {
+        let d = Dirs { config: "/c", cache: "/c/cache" }
+        prepare(d)
+        std.sys.write_text("/c/settings.json", "{\"active\":3,\"favorites\":[\"http://q\"]}")?
+        let c = load(d)
+        assert c.active == 3
+        assert c.is_favorite("http://q")
+    }
+}
+
+test "removing the active source picks another" {
+    let c = Config {}
+    let a = c.add(src("one"))
+    let b = c.add(src("two"))
+    c.remove(b)
+    assert c.active == a
+    c.remove(a)
+    assert c.active == 0
+}

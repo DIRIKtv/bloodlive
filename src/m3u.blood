@@ -1,0 +1,123 @@
+/// M3U / M3U8 channel lists: `#EXTINF` attributes, `#EXTGRP`, VLC options, and the guide address
+/// a list names in its header.
+namespace bloodlive.m3u
+
+/// One playable entry. `group` indexes `Library.groups`.
+pub struct Channel {
+    pub name: str
+    pub url: str
+    pub logo: str = ""
+    pub tvg: str = ""
+    pub agent: str = ""
+    pub referer: str = ""
+    pub group: u64 = 0
+}
+
+pub struct Group { pub name: str, pub count: u64 = 0 }
+
+pub struct Library {
+    pub channels: Vec<Channel> = []
+    pub groups: Vec<Group> = []
+    pub epg: str = ""
+}
+
+/// The index of the group called `name`, added when it is new.
+pub fn Library.group(mut lib: Library, mut index: Map<str, u64>, name: str) -> u64 {
+    if index.lookup(name) is .Some(ix) { return ix }
+    let ix = lib.groups.len()
+    lib.groups.push(Group { name: name.clone() })
+    index.insert(name.clone(), ix)
+    ix
+}
+
+/// The value of `key="value"` in an `#EXTINF` or `#EXTM3U` line, or "" when absent. The key must
+/// start a word, so `tvg-name` never answers for `name`.
+pub fn attr(line: str, key: str) -> str {
+    loop (at: u64 = 0) {
+        let hit = line.find_from(key, at) ?? line.len()
+        if hit >= line.len() { break "" }
+        let eq = hit + key.len()
+        let starts = hit == 0 || line.byte(hit - 1) == ' ' || line.byte(hit - 1) == '\t'
+        if starts && eq + 1 < line.len() && line.byte(eq) == '=' && line.byte(eq + 1) == '"' {
+            let open = eq + 2
+            let close = line.find_from("\"", open) ?? line.len()
+            break line[open..close].trim()
+        }
+        continue(eq)
+    }
+}
+
+/// Where the display name starts: after the first comma outside quotes.
+priv fn title_at(line: str) -> u64 {
+    let quoted = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == '"' { quoted = !quoted }
+        if b == ',' && !quoted { return i + 1 }
+    }
+    line.len()
+}
+
+priv fn last_segment(url: str) -> str {
+    let start: u64 = 0
+    for i in 0..url.len() { if url.byte(i) == '/' { start = i + 1 } }
+    if start >= url.len() { url.clone() } else { url[start..url.len()].clone() }
+}
+
+const SCHEMES: [str; 12] = [
+    "http://", "https://", "rtmp://", "rtmps://", "rtsp://", "rtsps://",
+    "rtp://", "udp://", "srt://", "mms://", "mmsh://", "ftp://",
+]
+
+/// Whether `line` is a network stream. A list from the internet has no business naming local files
+/// or mpv's own pseudo-protocols, so those lines are skipped.
+pub fn is_stream(line: str) -> bool {
+    for s in SCHEMES { if line.starts_with(s) { return true } }
+    false
+}
+
+/// Parses a channel list. Lines it does not know are skipped, never refused: real lists are messy.
+pub fn parse(text: str) -> Library {
+    let lib = Library {}
+    let index: Map<str, u64> = Map.new()
+    let next = Channel { name: "", url: "" }
+    let group: str = ""
+    for raw in std.text.split_views(text, "\n") {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        if line.starts_with("#EXTM3U") {
+            lib.epg = attr(line, "url-tvg")
+            if lib.epg.is_empty() { lib.epg = attr(line, "x-tvg-url") }
+            // Some lists name several guides; the first is enough.
+            let comma = lib.epg.find(",") ?? lib.epg.len()
+            lib.epg = lib.epg[0..comma].clone()
+        } else if line.starts_with("#EXTINF") {
+            let at = title_at(line)
+            next.name = line[at..line.len()].trim()
+            if next.name.is_empty() { next.name = attr(line, "tvg-name") }
+            next.logo = attr(line, "tvg-logo")
+            next.tvg = attr(line, "tvg-id")
+            let g = attr(line, "group-title")
+            if !g.is_empty() { group = g }
+        } else if line.starts_with("#EXTGRP:") {
+            if group.is_empty() { group = line[8..line.len()].trim() }
+        } else if line.starts_with("#EXTVLCOPT:http-user-agent=") {
+            next.agent = line[27..line.len()].trim()
+        } else if line.starts_with("#EXTVLCOPT:http-referrer=") {
+            next.referer = line[25..line.len()].trim()
+        } else if is_stream(line) {
+            // `url|User-Agent=..&Referer=..` is Kodi's way to pass headers.
+            let bar = line.find("|") ?? line.len()
+            next.url = line[0..bar].clone()
+            if next.name.is_empty() { next.name = last_segment(next.url) }
+            let semi = group.find(";") ?? group.len()
+            let name = if semi == 0 { "Other" } else { group[0..semi].clone() }
+            next.group = lib.group(mut index, name)
+            lib.groups[next.group].count += 1
+            lib.channels.push(move next)
+            next = Channel { name: "", url: "" }
+            group = ""
+        }
+    }
+    lib
+}

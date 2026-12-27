@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=BloodLive
+Comment=Watch live TV from M3U playlists and Xtream logins
+Exec=bloodlive
+Icon=bloodlive
+Categories=AudioVideo;Video;TV;Player;
+Terminal=false

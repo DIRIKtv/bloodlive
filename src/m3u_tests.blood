@@ -1,0 +1,29 @@
+namespace bloodlive.m3u
+
+const SAMPLE: str = "#EXTM3U url-tvg=\"https://example.com/guide.xml.gz,https://two\"\n#EXTINF:-1 tvg-id=\"news.uk\" tvg-logo=\"https://x/n.png\" group-title=\"News;UK\",World News, HD\nhttps://example.com/news.m3u8\n#EXTINF:-1 tvg-name=\"Quiet, Please\",\n#EXTVLCOPT:http-user-agent=Mozilla/5.0\nhttp://example.com/a.ts|User-Agent=x\r\n#EXTINF:0 group-title=\"News\",Two\n#EXTGRP:Ignored\nrtsp://example.com/two\n\njunk line\n"
+
+test "reads names, logos, ids, groups and the guide address" {
+    let lib = parse(SAMPLE)
+    assert lib.epg == "https://example.com/guide.xml.gz"
+    assert lib.channels.len() == 3
+    assert lib.channels[0].name == "World News, HD"
+    assert lib.channels[0].tvg == "news.uk"
+    assert lib.channels[0].logo == "https://x/n.png"
+    assert lib.channels[1].name == "Quiet, Please"
+    assert lib.channels[1].agent == "Mozilla/5.0"
+    assert lib.channels[1].url == "http://example.com/a.ts"
+    assert lib.groups.len() == 2
+    assert lib.groups[0].name == "News" && lib.groups[0].count == 2
+    assert lib.groups[1].name == "Other" && lib.groups[1].count == 1
+}
+
+test "an attribute key only matches at a word start" {
+    assert attr("#EXTINF:-1 xtvg-id=\"no\" tvg-id=\"yes\",A", "tvg-id") == "yes"
+    assert attr("#EXTINF:-1,A", "tvg-id") == ""
+    assert attr("#EXTINF:-1 tvg-id=\"open", "tvg-id") == "open"
+}
+
+test "empty and headerless input give an empty or usable library" {
+    assert parse("").channels.is_empty()
+    assert parse("http://a/b/c.ts").channels[0].name == "c.ts"
+}

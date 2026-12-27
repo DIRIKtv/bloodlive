@@ -1,0 +1,36 @@
+# Pushing a tag such as v0.2.0 builds every platform and publishes a GitHub release whose notes are
+# that version's section of CHANGELOG.md.
+name: Release
+on:
+  push: { tags: ["v*"] }
+permissions:
+  contents: read
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag, package.blood and CHANGELOG.md agree
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -q "^    version: \"$version\"$" package.blood
+          sh packaging/changes.sh "$version" | grep -q '[^[:space:]]'
+  build:
+    needs: notes
+    uses: ./.github/workflows/build.yml
+    with: { macos: true }
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: package-*, path: files, merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          (cd files && sha256sum * > SHA256SUMS.txt)
+          sh packaging/changes.sh "$version" > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "BloodLive $version" --notes-file notes.md files/*

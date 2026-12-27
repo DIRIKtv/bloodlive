@@ -1,0 +1,55 @@
+/// The look in one place: near-black violet ground, two purples, hairline borders, Figtree.
+namespace bloodlive.theme
+
+pub const BG: u32 = 0x060010
+pub const CARD: u32 = 0x0D0716
+pub const RAISED: u32 = 0x1A1026
+pub const LINE: u32 = 0x392E4E
+pub const TEXT: u32 = 0xFFFFFF
+pub const SOFT: u32 = 0xC9C2D6
+pub const MUTED: u32 = 0x9A90AE
+pub const ACCENT: u32 = 0x5227FF
+pub const LILAC: u32 = 0xB19EEF
+pub const LIVE: u32 = 0xFF4D6D
+
+/// Figtree, in the four weights the app loads at start.
+pub const REGULAR: u8 = 16
+pub const MEDIUM: u8 = 17
+pub const SEMIBOLD: u8 = 18
+pub const BOLD: u8 = 19
+
+pub const RADIUS: f32 = 20.0
+
+pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+pub fn tint(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
+
+pub fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true } }
+
+pub fn type(size: f32, face: u8, rgb: u32) -> ui.Style { ui.Style { font: font(size, face), color: .Some(ink(rgb)) } }
+
+pub fn fixed(pt: f32) -> ui.Sizing { ui.Sizing.Fixed { pt } }
+
+pub fn say<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, rgb: u32) {
+    v.text(key, s, v.style(type(size, face, rgb)))
+}
+
+/// `s` cut with an ellipsis so it fits `width` points on one line.
+pub fn fit<M>(mut v: ui.View<M>, s: str, size: f32, face: u8, width: f32) -> str {
+    // Nothing in Figtree is wider than its size, so short text needs no measuring.
+    if s.len().to_f32() * size <= width { return s.clone() }
+    let f = font(size, face)
+    if v.measure_text(s, f) <= width { return s.clone() }
+    let lo: u64 = 0
+    let hi = s.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if v.measure_text(bloodlive.text.clip(s, mid), f) <= width { lo = mid } else { hi = mid }
+    }
+    bloodlive.text.clip(s, lo)
+}
+
+/// Text on one line inside `width` points.
+pub fn line<M>(mut v: ui.View<M>, key: str, s: str, size: f32, face: u8, rgb: u32, width: f32) {
+    let cut = fit(mut v, s, size, face, width)
+    say(mut v, key, cut, size, face, rgb)
+}

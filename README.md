@@ -1,0 +1,143 @@
+<p align="center"><img src="assets/icon/bloodlive.png" width="112" alt=""></p>
+<h1 align="center">BloodLive</h1>
+<p align="center">Live TV for Windows, Linux and macOS, written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+<p align="center">
+  <a href="https://github.com/DIRIKtv/bloodlive/releases/latest">Download</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
+
+![The home page: the last channel watched, recent channels and favorites](docs/screens/home.png)
+
+BloodLive plays the channels in your M3U playlist or Xtream account. It is a small native program, not
+a web page in a window: the interface is drawn on the graphics card and
+[mpv](https://mpv.io) plays the video. The look follows [React Bits](https://reactbits.dev), rebuilt
+from scratch in Blood.
+
+BloodLive comes with no channels of its own. Bring a playlist or a login, or start with the public
+[Free-TV](https://github.com/Free-TV/IPTV) list from the first screen.
+
+| | |
+|---|---|
+| ![Live TV](docs/screens/live.png) | ![The programme guide](docs/screens/guide.png) |
+| ![The player](docs/screens/player.png) | ![Search](docs/screens/search.png) |
+
+## What it does
+
+- **Sources:** M3U links, M3U files and Xtream logins, as many as you like.
+- **Guide:** XMLTV, plain or gzipped. BloodLive uses the guide your playlist or provider names, or one you give it.
+- **Player:** full screen, audio tracks, subtitles, picture shape, and a small player that stays while you browse.
+- **Finding things:** search, categories, favorites and recent channels.
+- **Movement:** an aurora or silk backdrop, or none. "Reduce motion" in Settings stops all of it.
+
+Films and series from Xtream providers are not supported yet.
+
+## Install
+
+Get the file for your system from the [latest release](https://github.com/DIRIKtv/bloodlive/releases/latest).
+`SHA256SUMS.txt` there lists the checksums.
+
+### Windows 10 or 11, 64-bit
+
+Unzip `BloodLive-…-windows-x86_64.zip` anywhere and run `BloodLive.exe`. Everything it needs is in the
+folder. The program is not signed, so Windows may show a SmartScreen warning the first time: choose
+**More info**, then **Run anyway**.
+
+### Linux, x86-64
+
+You need a Vulkan driver, `curl` and mpv's library, on a system as new as Ubuntu 24.04 (glibc 2.39).
+
+```sh
+sudo apt install libmpv2 curl        # Debian, Ubuntu
+sudo dnf install mpv-libs curl       # Fedora
+sudo pacman -S mpv curl              # Arch
+
+tar xf BloodLive-*-linux-x86_64.tar.gz
+cd BloodLive-*-linux-x86_64
+./bloodlive                          # try it from here
+sh install.sh                        # or add it to your app menu
+```
+
+`sh install.sh --remove` takes it away again. To choose a playlist file, `zenity` or `kdialog` must be
+installed.
+
+### macOS 14 or newer, Apple silicon
+
+```sh
+brew install mpv
+```
+
+Unzip `BloodLive-…-macos-arm64.zip` and move `BloodLive.app` to Applications. The app is not notarized,
+so macOS blocks it the first time: open it once, then go to **System Settings > Privacy & Security** and
+choose **Open Anyway**. Macs with an Intel processor are not supported, because Blood does not build for them.
+
+BloodLive needs a processor from 2013 or later (AVX2) on Windows and Linux.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| Ctrl+K, or Cmd+K on a Mac | Search |
+| Esc | Close, or go back |
+| Space | Pause or play |
+| M | Mute |
+| Page Up, Page Down | Previous or next channel |
+| Left, Right | Previous or next channel, in the player |
+| Up, Down | Volume, in the player |
+| F or F11 | Full screen, in the player |
+| L | Channel list, in the player |
+| S | Add to or remove from favorites, in the player |
+
+## Your data
+
+BloodLive talks only to the addresses in your sources: playlists, guides, logos and streams. It has no
+accounts, no analytics and no update check.
+
+| System | Settings | Saved lists, guides and logos |
+|---|---|---|
+| Windows | `%APPDATA%\BloodLive` | `%LOCALAPPDATA%\BloodLive\cache` |
+| Linux, macOS | `~/.config/BloodLive` | `~/.cache/BloodLive/cache` |
+
+**Logins are stored unencrypted** in `settings.json`, in a folder only your account can open. Many
+providers also use plain `http`, which sends your login over the network unprotected; use their `https`
+address if they have one. Set `BLOODLIVE_HOME` to keep everything in a folder of your choice.
+
+## Build it yourself
+
+You need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and, for each system:
+
+- **Windows:** LLVM and the Visual Studio C++ build tools. Put `libmpv-2.dll` next to the program.
+- **Linux:** Clang 19, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) 29, and the packages listed in [`build.yml`](.github/workflows/build.yml).
+- **macOS:** Xcode Command Line Tools 16.3 and `brew install mpv`.
+
+```sh
+git clone https://github.com/DIRIKtv/bloodlive
+cd bloodlive
+blood test
+blood build -o build/bloodlive        # build/bloodlive.exe on Windows
+```
+
+On Linux, build with `WGPU=/path/to/wgpu-native CLANG=clang-19 BLOOD_CC=packaging/linux-cc.sh` in front.
+
+Blood is a young language and still changes between versions, so `package.blood` pins the exact compiler.
+
+| Folder | What is in it |
+|---|---|
+| `src/` | The app. `main.blood` is the loop, `state.blood` what is on screen and how it changes, `view*.blood` the pages, `fx.blood` the effects, `player.blood` the mpv binding |
+| `tools/` | A made-up profile for testing (`demo.py`), page screenshots (`shots.sh`) and the icon (`icon.py`) |
+| `packaging/` | Release archives and the checks run on them |
+
+## Releases
+
+Every update is a release with notes. To make one:
+
+1. Change the version in `package.blood` and `src/state.blood`.
+2. Describe the changes in a new section of `CHANGELOG.md`.
+3. Commit, then `git tag v0.2.0` and `git push origin main v0.2.0`.
+
+GitHub Actions tests and builds each system, draws every page with the packaged app, and publishes the
+release with that changelog section as its notes.
+
+## License
+
+[MIT](LICENSE). See [THIRD-PARTY.md](THIRD-PARTY.md) for mpv, Figtree and the rest.

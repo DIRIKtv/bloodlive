@@ -1,0 +1,205 @@
+/// Everything slow happens here, on worker threads: downloads, parsing, logo decoding and the
+/// system's file dialog. The window thread sends a `Job` and picks up a `Done`.
+namespace bloodlive.work
+
+pub enum Job {
+    /// Loads a source's channels. `fresh` skips a copy that is recent enough.
+    Library { source: bloodlive.store.Source, fresh: bool }
+    Guide { source: u64, url: str, keys: Vec<str>, now: i64, fresh: bool }
+    Pick
+}
+
+pub enum Done {
+    /// `note` says why an old copy is showing, when it is.
+    Library { source: u64, lib: bloodlive.m3u.Library, note: str }
+    Failed { source: u64, why: str }
+    Guide { source: u64, guide: bloodlive.epg.Guide, failed: bool }
+    /// Straight RGBA, or no bytes when the logo is missing or in a format without a decoder.
+    /// `dark` ones need a light plate behind them.
+    Logo { url: str, rgba: Vec<u8>, w: u64, h: u64, dark: bool }
+    Picked { path: str }
+}
+
+const MB: u64 = 1048576
+/// How old a saved channel list or guide may be before it is fetched again, in seconds.
+const LIST_AGE: i64 = 43200
+const GUIDE_AGE: i64 = 21600
+/// Logos are drawn at most this large, in points; twice that in pixels stays sharp.
+pub const LOGO_W: u64 = 160
+pub const LOGO_H: u64 = 96
+
+priv fn now_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+/// Seconds since `path` was written, or none when it is missing.
+priv fn age(path: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(st) = try std.sys.Fs.stat(path) else { return .None }
+    .Some(now_s() - st.modified.ns / 1_000_000_000)
+}
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return "" }
+    clean(raw)
+}
+
+/// `raw` as text. Lists in old encodings are common, so a byte that is not UTF-8 is read as Latin-1.
+pub fn clean(raw: Vec<u8>) -> str {
+    if (try std.text.from_utf8_slice(raw.view_of())) is .Ok(s) { return s }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() + raw.len() / 8)
+    for b in raw {
+        if b < 128 { out.push_byte(b) } else {
+            out.push_byte(192 + b / 64)
+            out.push_byte(128 + b % 64)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// `path` is up to date afterwards, or the reason it is not.
+priv fn refresh(url: str, path: str, limit: u64, max_age: i64, fresh: bool) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !fresh {
+        if age(path) is .Some(a) { if a >= 0 && a < max_age { return "" } }
+    }
+    match try bloodlive.net.fetch(url, path, limit, 300) {
+        .Ok(_) => ""
+        .Err(e) => e.why
+    }
+}
+
+priv fn library(d: str, s: bloodlive.store.Source, fresh: bool) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if s.kind == "file" {
+        let lib = bloodlive.m3u.parse(read_text(s.url))
+        if lib.channels.is_empty() { return .Failed { source: s.id, why: "No channels were found in that file." } }
+        return .Library { source: s.id, lib, note: "" }
+    }
+    let tag = "${bloodlive.text.hash("${s.kind}|${s.url}|${s.user}|${s.pass}")}"
+    let list = std.path.join(d, "list-$tag")
+    let why: str = ""
+    let lib = bloodlive.m3u.Library {}
+    if s.kind == "xtream" {
+        let a = bloodlive.xtream.Account { server: s.url.clone(), user: s.user.clone(), pass: s.pass.clone() }
+        let cats = "$list-categories"
+        // Category names are a nicety: without them every channel lands in "Other".
+        let _ = refresh(bloodlive.xtream.categories_url(a), cats, 32 * MB, LIST_AGE, fresh)
+        why = refresh(bloodlive.xtream.streams_url(a), list, 256 * MB, LIST_AGE, fresh)
+        match try bloodlive.xtream.parse(a, read_text(cats), read_text(list)) {
+            .Ok(got) => { lib = got }
+            .Err(_) => {
+                let _ = try std.sys.Fs.remove(list)
+                if why.is_empty() { why = "The server did not accept that login." }
+            }
+        }
+    } else {
+        why = refresh(s.url, list, 256 * MB, LIST_AGE, fresh)
+        lib = bloodlive.m3u.parse(read_text(list))
+        if lib.channels.is_empty() {
+            let _ = try std.sys.Fs.remove(list)
+            if why.is_empty() { why = "That address did not return a playlist." }
+        }
+    }
+    if lib.channels.is_empty() {
+        return .Failed { source: s.id, why: if why.is_empty() { "No channels were found." } else { why } }
+    }
+    .Library { source: s.id, lib, note: why }
+}
+
+/// Reads a guide file, gzipped or not, a piece at a time.
+pub fn read_guide(path: str, keys: Vec<str>, now: i64) -> bloodlive.epg.Guide needs { std.sys.Fs } {
+    let r = bloodlive.epg.Reader.new(keys, now - 14400, now + 86400)
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return bloodlive.epg.Guide {} }
+    let zipped = raw.len() > 2 && raw[0] == 31 && raw[1] == 139
+    let unzip = std.compress.gzip.Decoder.new()
+    let out: Vec<u8> = []
+    loop (at: u64 = 0) {
+        if at >= raw.len() { break }
+        let end = std.num.min(at + 65536, raw.len())
+        if zipped {
+            out.clear()
+            let ok = (try unzip.push_bounded(raw.view_of()[at..end], 0, mut out)).is_ok()
+            r.push(out.view_of())
+            if !ok { break }
+        } else {
+            r.push(raw.view_of()[at..end])
+        }
+        continue(end)
+    }
+    if zipped {
+        out.clear()
+        let _ = try unzip.finish(mut out)
+        r.push(out.view_of())
+    }
+    r.finish()
+}
+
+/// Shrinks to fit `LOGO_W` by `LOGO_H`, keeping the shape. Small logos stay as they are.
+priv fn decode_logo(bytes: [u8]) -> image.Image fails { image.Error } {
+    let src = image.decode(bytes, image.Caps { max_pixels: 16_000_000 })?
+    let w = src.w.to_u64()
+    let h = src.h.to_u64()
+    if w == 0 || h == 0 { fail image.Error.Unsupported }
+    if w <= LOGO_W && h <= LOGO_H { return src }
+    let wide = w * LOGO_H > h * LOGO_W
+    let tw = if wide { LOGO_W } else { std.num.max(w * LOGO_H / h, 1) }
+    let th = if wide { std.num.max(h * LOGO_W / w, 1) } else { LOGO_H }
+    image.resample(src, tw.to_u32(), th.to_u32(), .Lanczos)?
+}
+
+/// Whether a logo would vanish on the app's dark plate: most of what is painted is darker than a
+/// dim grey. A logo with its own background is judged with it.
+pub fn is_dark(rgba: Vec<u8>) -> bool {
+    let seen: u64 = 0
+    let dim: u64 = 0
+    for i in 0..(rgba.len() / 4) {
+        if rgba[i * 4 + 3] < 128 { continue }
+        seen += 1
+        let luma = rgba[i * 4].to_u64() * 54 + rgba[i * 4 + 1].to_u64() * 183 + rgba[i * 4 + 2].to_u64() * 19
+        if luma < 72 * 256 { dim += 1 }
+    }
+    // Fully painted tiles carry their own background.
+    seen > 0 && seen * 100 < rgba.len() / 4 * 97 && dim * 100 > seen * 60
+}
+
+priv fn logo(d: str, url: str) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let path = std.path.join(std.path.join(d, "logos"), "${bloodlive.text.hash(url)}")
+    // A logo that failed leaves an empty file, so it is not asked for again until it ages out.
+    let old = age(path)
+    let stale = if old is .Some(a) { a > 1_209_600 } else { true }
+    if stale {
+        if (try bloodlive.net.fetch(url, path, 4 * MB, 20)).is_err() { let _ = try std.sys.Fs.write(path, []) }
+    }
+    let none: Vec<u8> = []
+    let .Ok(raw) = try std.sys.Fs.read(path) else { return .Logo { url: url.clone(), rgba: none, w: 0, h: 0, dark: false } }
+    match try decode_logo(raw.view_of()) {
+        .Ok(got) => {
+            let image.Image { w, h, pixels } = move got
+            let dark = is_dark(pixels)
+            .Logo { url: url.clone(), dark, rgba: pixels, w: w.to_u64(), h: h.to_u64() }
+        }
+        .Err(_) => .Logo { url: url.clone(), rgba: none, w: 0, h: 0, dark: false }
+    }
+}
+
+/// Runs jobs until the channel closes.
+pub fn run(cache: str, jobs: std.sync.Channel<Job>, out: std.sync.Sink<Done>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, bloodlive.native.Sys } {
+    while true {
+        let .Ok(job) = try jobs.recv() else { return }
+        let done: Done = match job {
+            .Library { source, fresh } => library(cache, source, fresh)
+            .Guide { source, url, keys, now, fresh } => {
+                let path = std.path.join(cache, "guide-${bloodlive.text.hash(url)}")
+                let why = refresh(url, path, 512 * MB, GUIDE_AGE, fresh)
+                let guide = read_guide(path, keys, now)
+                let failed = guide.is_empty() && !why.is_empty()
+                .Guide { source, guide, failed }
+            }
+            .Pick => .Picked { path: bloodlive.native.pick_playlist() }
+        }
+        let _ = out.send(move done)
+    }
+}
+
+pub fn run_logos(cache: str, urls: std.sync.Channel<str>, out: std.sync.Sink<Done>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    while true {
+        let .Ok(url) = try urls.recv() else { return }
+        let _ = out.send(logo(cache, url))
+    }
+}
