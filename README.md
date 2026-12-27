@@ -113,6 +113,7 @@ You need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 ```sh
 git clone https://github.com/DIRIKtv/bloodlive
 cd bloodlive
+blood pkg fetch
 blood test
 blood build -o build/bloodlive        # build/bloodlive.exe on Windows
 ```
