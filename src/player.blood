@@ -17,13 +17,13 @@ pub enum Phase { Idle, Opening, Playing, Failed, Ended }
 @derive(Copy, Eq)
 pub enum Role { Main, Tile, Recorder }
 
-/// What is done to the picture before it is shown. `raw` is the share of its width, from the left,
-/// that stays untouched for comparing.
+/// What is done to the picture before it is shown. With `pair` the picture as it came is put above
+/// the finished one, for comparing, both cut to the shape `crop` unless that is 0.
 @derive(Copy, Eq)
-pub struct Look { pub sharpen: u64 = 0, pub denoise: u64 = 0, pub bright: u64 = 50, pub contrast: u64 = 50, pub color: u64 = 50, pub gamma: u64 = 50, pub raw: f32 = 0.0 }
+pub struct Look { pub sharpen: u64 = 0, pub denoise: u64 = 0, pub bright: u64 = 50, pub contrast: u64 = 50, pub color: u64 = 50, pub gamma: u64 = 50, pub pair: bool = false, pub crop: f32 = 0.0 }
 
-pub fn look_of(c: bloodlive.store.Config, raw: f32) -> Look {
-    Look { sharpen: c.sharpen, denoise: c.denoise, bright: c.bright, contrast: c.contrast, color: c.color, gamma: c.gamma, raw }
+pub fn look_of(c: bloodlive.store.Config) -> Look {
+    Look { sharpen: c.sharpen, denoise: c.denoise, bright: c.bright, contrast: c.contrast, color: c.color, gamma: c.gamma }
 }
 
 /// Whether anything is changed at all.
@@ -49,8 +49,9 @@ pub fn filters(k: Look, h: u64) -> str {
     if list.is_empty() { return "" }
     let chain: str = ""
     for one in list { if !chain.is_empty() { chain.push(",") }; chain.push(one) }
-    if k.raw <= 0.0 { return "lavfi=[$chain]" }
-    "lavfi=[split[o][f];[f]$chain[s];[o]crop=w=trunc(iw*${dec(std.num.clamp(k.raw, 0.01, 0.99))}/2)*2:h=ih:x=0:y=0[l];[s][l]overlay=x=0:y=0]"
+    if !k.pair { return "lavfi=[$chain]" }
+    let cut = if k.crop > 0.0 { "crop=w='min(iw,ih*${dec(k.crop)}/sar)':h='min(ih,iw*sar/${dec(k.crop)})'," } else { "" }
+    "lavfi=[${cut}split[o][f];[f]$chain[s];[o][s]vstack]"
 }
 
 /// Languages a viewer can prefer, and what streams call them.
@@ -109,6 +110,9 @@ pub struct Player {
     priv off: u64 = 0
     pub w: u64 = 0
     pub h_px: u64 = 0
+    /// Whether the filters now set put two pictures into a frame, and whether the last frame had them.
+    priv stacked: bool = false
+    pub twin: bool = false
     pub phase: Phase = .Idle
     pub why: str = ""
     /// Paused by the network rather than the viewer.
@@ -277,7 +281,7 @@ pub fn Player.play(mut p: Player, move item: Item) needs { bloodlive.native.Sys 
 
 priv fn Player.load(mut p: Player) needs { bloodlive.native.Sys } {
     if p.h == 0 { return }
-    p.set("user-agent", if p.item.agent.is_empty() { "BloodLive/0.3" } else { p.item.agent })
+    p.set("user-agent", if p.item.agent.is_empty() { "BloodLive/0.5" } else { p.item.agent })
     p.set("referrer", p.item.referer)
     p.set("pause", "no")
     p.set("speed", "1")
@@ -390,14 +394,17 @@ pub fn Player.dress(mut p: Player, c: bloodlive.store.Config) needs { bloodlive.
     p.set("sub-ass-override", "force")
     p.set("sub-border-style", if c.sub_plate { "background-box" } else { "outline-and-shadow" })
     p.set("sub-back-color", if c.sub_plate { "#B0000000" } else { "#00000000" })
-    p.look = look_of(c, p.look.raw)
+    p.look = Look { pair: p.look.pair, crop: p.look.crop, ..look_of(c) }
     p.hone()
 }
 
-/// Leaves the left `raw` of the picture as it came, for comparing. 0 ends that.
-pub fn Player.compare(mut p: Player, raw: f32) needs { bloodlive.native.Sys } {
-    if p.look.raw == raw { return }
-    p.look.raw = raw
+/// Delivers the picture as it came as well (see `before`), for comparing. Moving a line between the
+/// two then costs nothing, where new filters for every step would hold the picture up.
+pub fn Player.compare(mut p: Player, on: bool, crop: f32) needs { bloodlive.native.Sys } {
+    let to = if on { crop } else { 0.0 }
+    if p.look.pair == on && std.f32.abs(p.look.crop - to) < 0.01 { return }
+    p.look.pair = on
+    p.look.crop = to
     p.hone()
 }
 
@@ -407,7 +414,14 @@ priv fn Player.hone(mut p: Player) needs { bloodlive.native.Sys } {
     let want = filters(p.look, p.video_h)
     if want == p.sharp { return }
     p.set("vf", want)
+    let stacks = want.contains("vstack")
     p.sharp = want
+    if stacks != p.stacked {
+        p.stacked = !p.stacked
+        // Subtitles would lie across the seam. Both pictures fill what they are drawn into.
+        p.set("sub-visibility", if p.stacked { "no" } else { "yes" })
+        if p.stacked { p.set("keepaspect", "no") }
+    }
 }
 
 pub fn Player.pause(mut p: Player, on: bool) needs { bloodlive.native.Sys } {
@@ -532,8 +546,13 @@ pub fn Player.draw(mut p: Player, w: u64, h: u64) -> bool needs { bloodlive.nati
     let fresh = (bloodlive.native.Sys.u1(p.api.rc_update, p.ctx) & 1) == 1
     let resized = w != p.w || h != p.h_px
     if !fresh && !resized { return false }
-    if resized {
-        p.px = Vec.filled<u8>(w * h * 4 + 64, 0u8)
+    // Asked only while it changes: mpv answers late when it is busy, such as when a clip starts over.
+    let twin = if p.stacked != p.twin { p.paired() } else { p.twin }
+    if !p.stacked && p.twin && !twin { p.set("keepaspect", "yes") }
+    let tall = if twin { h * 2 } else { h }
+    if resized || twin != p.twin {
+        p.twin = twin
+        p.px = Vec.filled<u8>(w * tall * 4 + 64, 0u8)
         p.w = w
         p.h_px = h
         // mpv is quickest on 64-byte aligned rows.
@@ -541,7 +560,7 @@ pub fn Player.draw(mut p: Player, w: u64, h: u64) -> bool needs { bloodlive.nati
     }
     let base = bloodlive.native.addr(mut p.mem)
     let at = bloodlive.native.addr(mut p.px) + p.off
-    bloodlive.native.put(mut p.mem, 48, w | (h << 32))
+    bloodlive.native.put(mut p.mem, 48, w | (tall << 32))
     bloodlive.native.put(mut p.mem, 56, w * 4)
     // Size, format, stride, target, "do not wait for the display time", end.
     let words: [u64; 12] = [17, base + 48, 18, base + 32, 19, base + 56, 20, at, 12, base + 200, 0, 0]
@@ -549,7 +568,24 @@ pub fn Player.draw(mut p: Player, w: u64, h: u64) -> bool needs { bloodlive.nati
     bloodlive.native.Sys.i2(p.api.rc_render, p.ctx, base + 64) >= 0
 }
 
-pub fn Player.pixels(p: Player) -> [u8] { p.px.view_of()[p.off..(p.off + p.w * p.h_px * 4)] }
+/// Whether the frames that arrive now hold two pictures. New filters take a frame or two to show.
+priv fn Player.paired(p: Player) -> bool needs { bloodlive.native.Sys } {
+    let w = p.number("video-params/w").to_f32()
+    let h = p.number("video-params/h").to_f32()
+    let sar = std.num.max(p.number("video-params/par").to_f32(), 0.01)
+    let one = if p.look.crop > 0.0 { std.num.min(h, w * sar / p.look.crop) } else { h }
+    let wide = if p.look.crop > 0.0 { std.num.min(w, h * p.look.crop / sar) } else { w }
+    h > 0.0 && std.f32.abs(p.number("video-out-params/h").to_f32() - one * 2.0) < 5.0 && std.f32.abs(p.number("video-out-params/w").to_f32() - wide) < 5.0
+}
+
+pub fn Player.pixels(p: Player) -> [u8] {
+    let one = p.w * p.h_px * 4
+    let from = p.off + if p.twin { one } else { 0 }
+    p.px.view_of()[from..(from + one)]
+}
+
+/// The picture as it came, while `twin` is set.
+pub fn Player.before(p: Player) -> [u8] { p.px.view_of()[p.off..(p.off + p.w * p.h_px * 4)] }
 
 pub fn Player.close(mut p: Player) needs { bloodlive.native.Sys } {
     if p.h == 0 { return }

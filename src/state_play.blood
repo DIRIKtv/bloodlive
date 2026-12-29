@@ -454,7 +454,7 @@ pub fn State.glows(s: State) -> bool { s.cfg.ambient && s.full && !s.float && s.
 
 /// Where the main picture goes in a window of `w` by `h`. With the glow on it is given only the room
 /// it fills, and otherwise the black bars are part of it.
-pub fn State.picture(s: State, w: f32, h: f32) -> ui.Rect { if s.glows() { s.fitted(w, h) } else { ui.Rect { x: 0.0, y: 0.0, w, h } } }
+pub fn State.picture(s: State, w: f32, h: f32) -> ui.Rect { if s.glows() || s.comparing { s.fitted(w, h) } else { ui.Rect { x: 0.0, y: 0.0, w, h } } }
 
 /// The part of a window of `w` by `h` that the picture itself fills.
 pub fn State.fitted(s: State, w: f32, h: f32) -> ui.Rect {
@@ -700,21 +700,8 @@ pub fn State.take_shape(mut s: State, a: u64) {
     s.todo.push(.Set { name: "panscan", value: if a == 3 { "1.0" } else { "0.0" } })
 }
 
-/// The share of the picture to leave as it came when the line stands at `x` of a box shaped `box`,
-/// which may cut off the sides of a picture shaped `whole`.
-pub fn share(x: f32, box: f32, whole: f32) -> f32 {
-    let seen = if whole > box && whole > 0.0 { box / whole } else { 1.0 }
-    std.num.clamp(0.5 + (x - 0.5) * seen, 0.01, 0.99)
-}
-
-/// Where the main picture is split for comparing, or 0.
-pub fn State.raw(s: State) -> f32 {
-    if !s.comparing || !s.full || s.video_h == 0 { return 0.0 }
-    let whole = s.video_w.to_f32() / s.video_h.to_f32()
-    let x = if s.aspect == 3 { share(s.split, s.w / std.num.max(s.h, 1.0), whole) } else { s.split }
-    // A new split means new filters, so the line moves in small steps.
-    std.f32.round(std.num.clamp(x, 0.01, 0.99) * 200.0) / 200.0
-}
+/// Whether the picture as it came is wanted beside the finished one.
+pub fn State.pairing(s: State) -> bool { s.comparing && s.full && !s.float && s.tiles.is_empty() && s.video_h > 0 }
 
 // --- Messages ---
 

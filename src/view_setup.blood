@@ -223,7 +223,7 @@ pub fn settings(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) 
                 0 => sources_tab(s, mut v, w, plate)
                 1 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => look_tab(s, mut v, w) }
                 2 => play_tab(s, mut v, w, plate)
-                3 => picture_tab(s, mut v, w, plate)
+                3 => picture_tab(s, mut v, vp, w, plate)
                 4 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => subs_tab(s, mut v, w) }
                 5 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => record_tab(s, mut v, w) }
                 _ => {
@@ -353,13 +353,13 @@ priv fn dial(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>, key: str, 
     deed(sk, mut v, key, name, around(now), w, 270.0) { mut v => slider(sk, mut v, "s", name, now.to_f32() / 100.0, 260.0) { x => .Knob(k, (x * 20.0 + 0.5).to_u64() * 5) } }
 }
 
-priv fn picture_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, plate: ui.StyleId) {
+priv fn picture_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size, w: f32, plate: ui.StyleId) {
     let sk = s.skin()
     if s.has_player {
         v.stack("sample", ui.Box { h: bloodlive.theme.fixed(SAMPLE_H), style: plate }) { mut v =>
             if s.sample.is_none() { return }
-            v.image("p", ui.Size { w, h: SAMPLE_H }, s.sample)
-            divider(s, mut v, w, SAMPLE_H, 0.0)
+            pair(mut v, s.sample, s.sample_before, w, SAMPLE_H, s.split)
+            divider(s, mut v, std.f32.floor((vp.w - w) / 2.0), w, SAMPLE_H, 0.0)
         }
     }
     v.col("filters", ui.Box { h: .Hug, style: plate }) { mut v =>

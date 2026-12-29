@@ -86,6 +86,8 @@ pub enum Msg {
     Expand
     Stop
     TogglePause
+    /// A press on the picture itself, where no control is.
+    Poke
     Step(i64)
     Volume(f32)
     Louder(i64)
@@ -374,6 +376,11 @@ pub struct State {
     pub split: f32 = 0.5
     /// The picture in Settings that shows what the filters do.
     pub sample: ui.ImageId = ui.ImageId.none()
+    /// The picture on the screen, and that one, as they came. None unless two are there to compare.
+    pub before: ui.ImageId = ui.ImageId.none()
+    pub sample_before: ui.ImageId = ui.ImageId.none()
+    /// When the picture was last clicked.
+    pub poked: f64 = -9.0
     pub outlets: Vec<bloodlive.player.Outlet> = []
     pub menu: Menu = .None
     pub panel: bool = false
@@ -409,6 +416,12 @@ pub fn State.age(s: State) -> f32 { if s.cfg.calm { 99.0 } else { (s.t - s.since
 pub fn State.controls(s: State) -> bool {
     s.phase != .Playing || s.paused || s.panel || s.menu != .None || s.t - s.stirred < s.linger()
 }
+
+/// Whether something lies over the player that takes the presses.
+pub fn State.busy(s: State) -> bool { s.finding || s.notes || s.sheet != .None || s.ask.is_some() }
+
+/// Whether the pointer is on the shaded strips the player's controls stand on.
+pub fn State.on_bars(s: State) -> bool { !s.float && s.controls() && (s.py < 74.0 || s.py > s.h - if s.can_seek() { 126.0 } else { 88.0 }) }
 
 /// Seconds the controls stay after the last move.
 pub fn State.linger(s: State) -> f64 { if s.float { 1.6 } else { std.num.max(s.cfg.hide, 1).to_f64() - 0.2 } }
@@ -685,6 +698,29 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 let on = s.paused
                 s.todo.push(.Pause { on })
             } else if s.phase == .Ended { s.again() }
+        }
+        .Poke => {
+            if s.float { s.todo.push(.Carry); return move cmds }
+            if s.menu != .None { s.menu = .None; return move cmds }
+            if s.comparing {
+                let box = s.fitted(s.w, s.h)
+                return on(mut s, .Split((s.px - box.x) / std.num.max(box.w, 1.0)), move cmds)
+            }
+            if s.tiles.len() > 0 {
+                for k in 0..s.tiles.len() + 1 {
+                    let box = tile_rect(s.tiles.len() + 1, k, s.w, s.h)
+                    if s.px >= box.x && s.px < box.x + box.w && s.py >= box.y && s.py < box.y + box.h { return on(mut s, .Ear(k), move cmds) }
+                }
+                return move cmds
+            }
+            if s.cfg.double && s.t - s.poked < 0.4 {
+                s.poked = -9.0
+                // The first press paused, which was not meant.
+                if s.cfg.tap { cmds = on(mut s, .TogglePause, move cmds) }
+                return on(mut s, .Fullscreen, move cmds)
+            }
+            s.poked = s.t
+            if s.cfg.tap { return on(mut s, .TogglePause, move cmds) }
         }
         .Step(by) => {
             if s.clip.is_some() {

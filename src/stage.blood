@@ -69,6 +69,8 @@ struct Reel {
     halo: Vec<u8> = []
     halo_now: Vec<f32> = []
     halo_at: f64 = -1.0
+    /// Whether the window has lost its rim for full screen.
+    bare: bool = false
     drops: f64 = 0.0
     desk: Option<bloodlive.native.Desk> = .None
     /// The window's size before it became small, where the system has no small window of its own.
@@ -98,11 +100,11 @@ fn quality(p: bloodlive.player.Player) -> str {
 
 /// Sizes in pixels for a picture shown at `w` by `h` points. Above 1440p the copy costs more than
 /// the detail is worth.
-fn pixels_for(w: f32, h: f32, scale: f32) -> (u64, u64) {
+fn pixels_for(w: f32, h: f32, scale: f32, most: f32 = 2560.0) -> (u64, u64) {
     let vw = w * scale
     let vh = h * scale
     if vw < 16.0 || vh < 2.0 { return (0, 0) }
-    let k = if vw > 2560.0 { 2560.0 / vw } else { 1.0 }
+    let k = if vw > most { most / vw } else { 1.0 }
     let pw = (vw * k).to_u64() / 16 * 16
     (pw, (vh * k * pw.to_f32() / (vw * k)).to_u64())
 }
@@ -255,6 +257,8 @@ fn tile(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.
 }
 
 const SAMPLE_SLOT: u32 = 60
+/// The main picture as it came, while it is compared.
+const BEFORE: ui.ExternalSlot = ui.ExternalSlot { raw: 62 }
 
 /// The clip that shows what the picture settings do, or "" when it is missing.
 fn sample_clip(dir: str) -> str needs { std.sys.Fs } {
@@ -268,6 +272,7 @@ fn show_sample(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut r: Ree
         for one in mut r.samples { one.close() }
         r.samples.clear()
         s.sample = ui.ImageId.none()
+        s.sample_before = ui.ImageId.none()
         return false
     }
     if r.samples.is_empty() {
@@ -284,17 +289,18 @@ fn show_sample(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut r: Ree
     let _ = r.samples[0].poll()
     if r.samples[0].phase == .Failed { r.clip = ""; return false }
     if r.samples[0].phase != .Playing { return false }
-    if s.t - r.sample_at > 0.3 { r.sample_at = s.t; r.samples[0].measure() }
+    // Its size is all that is needed. Asking on and on would hold the line up whenever the clip starts
+    // over, since mpv answers late then.
+    if r.samples[0].video_h == 0 && s.t - r.sample_at > 0.1 { r.sample_at = s.t; r.samples[0].measure() }
     let wide = bloodlive.view.sample_width(w.vp().w)
     let tall = bloodlive.view.SAMPLE_H
-    if r.samples[0].video_h > 0 {
-        let raw = share(s.split, wide / tall, r.samples[0].video_w.to_f32() / r.samples[0].video_h.to_f32())
-        r.samples[0].compare(std.f32.round(raw * 200.0) / 200.0)
-    }
+    r.samples[0].compare(true, wide / tall)
     let (pw, ph) = pixels_for(wide, tall, scale)
     if !r.samples[0].draw(pw, ph) { return false }
     let id = stream(mut sh, s.sample, ui.ExternalSlot { raw: SAMPLE_SLOT }, r.samples[0].pixels(), r.samples[0].w, r.samples[0].h_px)
     if id != s.sample { s.sample = id; w.invalidate() }
+    let was = if r.samples[0].twin { stream(mut sh, s.sample_before, ui.ExternalSlot { raw: SAMPLE_SLOT + 1 }, r.samples[0].before(), r.samples[0].w, r.samples[0].h_px) } else { ui.ImageId.none() }
+    if was != s.sample_before { s.sample_before = was; w.invalidate() }
     true
 }
 
@@ -309,10 +315,13 @@ fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodli
         if s.on_air() && (s.phase == .Playing || s.phase == .Ended) {
             let box = if !s.full { ui.Rect { x: 0.0, y: 0.0, w: bloodlive.view.MINI_W, h: bloodlive.view.MINI_H } }
                 else if s.tiles.len() > 0 { tile_rect(s.tiles.len() + 1, 0, view.w, view.h) } else { s.picture(view.w, view.h) }
-            let (pw, ph) = pixels_for(box.w, box.h, scale)
+            // Two pictures for comparing are no more work than one that fills a large screen.
+            let (pw, ph) = pixels_for(box.w, box.h, scale, if s.pairing() { 1920.0 } else { 2560.0 })
             if p.draw(pw, ph) {
                 let id = stream(mut sh, s.video, VIDEO, p.pixels(), p.w, p.h_px)
                 if id != s.video { s.video = id; w.invalidate() }
+                let was = if p.twin { stream(mut sh, s.before, BEFORE, p.before(), p.w, p.h_px) } else { ui.ImageId.none() }
+                if was != s.before { s.before = was; w.invalidate() }
                 moved = true
                 if s.glows() && box.w * box.h < view.w * view.h * 0.985 && s.t - r.halo_at > 0.06 {
                     r.halo_at = s.t
@@ -324,7 +333,7 @@ fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodli
         }
         moved = tile(mut sh, mut w, mut s, mut p, mut r, scale) || moved
         moved = show_sample(mut sh, mut w, mut s, mut r, scale) || moved
-        p.compare(s.raw())
+        p.compare(s.pairing(), if s.aspect == 3 { view.w / std.num.max(view.h, 1.0) } else { 0.0 })
         if s.page == .Settings && s.tab == 2 && !s.full && s.t - r.outlets_at > 3.0 {
             r.outlets_at = s.t
             let now = p.outlets()

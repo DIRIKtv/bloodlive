@@ -194,7 +194,10 @@ pub fn pressed(window: u64, msg: u32, wp: u64, lp: u64, post: u64, pass: u64) ->
         if msg == 0x83 { return 0 }
         return edge(window, lp)
     }
-    Sys.message(pass, window, msg, wp, lp)
+    let out = Sys.message(pass, window, msg, wp, lp)
+    // The ui gives the window its rim again whenever it comes to the front.
+    if (msg == 0x06 || msg == 0x86 || msg == 0x320) && fills_screen(window) { edges(window, true) }
+    out
 }
 
 /// The program's own file, or "" when the system will not say.

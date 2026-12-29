@@ -86,7 +86,7 @@ priv fn trace(s: State, mut r: Reel, ring: str) needs { std.sys.Stdio } {
     for sc in r.screens { tiles.push(" ${sc.p.phase}/${sc.p.video_h}") }
     let recs: str = ""
     for x in s.recs { recs.push(" ${x.bytes / 1000}KB${if x.inline { "-inline" } else { "" }}") }
-    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating} guide=${s.guide_shown.len()} raw=${(s.raw() * 1000.0).to_u64()} vol=${s.volume} cfg=${s.cfg.sharpen}${s.cfg.denoise}/${s.cfg.bright}/${s.cfg.color} dev=${s.outlets.len()} samples=${r.samples.len()} ring=$ring")
+    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating} guide=${s.guide_shown.len()} raw=${if s.before.is_none() && s.sample_before.is_none() { 0 } else { (s.split * 1000.0).to_u64() }} vol=${s.volume} cfg=${s.cfg.sharpen}${s.cfg.denoise}/${s.cfg.bright}/${s.cfg.color} dev=${s.outlets.len()} samples=${r.samples.len()} ring=$ring")
 }
 
 /// Puts a theme's typeface in the slots the pages write with.
@@ -407,6 +407,17 @@ priv fn listen(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: blo
             r.glide.stop()
         }
         if !sh.route_event_with(e, mut w, mut s, bloodlive.view.draw, bloodlive.on) { return false }
+        // The picture is no button of its own: one as large as the screen would have its focus ring
+        // drawn around the screen.
+        if e.kind == ui.engine.EV_DOWN && s.full && w.hovered().is_none() && !s.busy() {
+            s.px = r.mouse_x
+            s.py = r.mouse_y
+            if s.on_bars() || (s.menu != .None && w.rect_of(bloodlive.view.menu_id()) is .Some(b) && b.contains(s.px, s.py)) { continue }
+            let was = s.fullscreen
+            let _ = bloodlive.on(mut s, .Poke, ui.Cmds.new())
+            if s.fullscreen != was { ui.engine.Backend.fullscreen(mut sh) }
+            w.invalidate()
+        }
     }
     true
 }
@@ -692,6 +703,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             }
         }
 
+        if s.fullscreen != r.bare { r.bare = s.fullscreen; bloodlive.native.edges(bloodlive.native.main_window(), s.fullscreen) }
         let moved = advance(mut sh, mut w, mut s, mut p, mut r)
         if !shot { record(mut s, mut p, mut r) }
         if s.cfg.theme != worn {

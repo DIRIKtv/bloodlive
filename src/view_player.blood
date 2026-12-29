@@ -43,6 +43,8 @@ priv fn volume(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
     }
 }
 
+pub fn menu_id() -> ui.Id { ui.key("root").child("menu").child("list") }
+
 priv fn menu(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let sk = s.skin()
     if s.menu == .None { return }
@@ -104,16 +106,31 @@ pub const NOISES: [str; 3] = ["Off", "Light", "Strong"]
 /// A setting from 0 to 100 as the steps it lies from the middle: "+10", "0" or "-25".
 pub fn around(x: u64) -> str { if x == 50 { "0" } else if x > 50 { "+${(x - 50) * 2}" } else { "-${(50 - x) * 2}" } }
 
+/// The finished picture, and left of `split` the one as it came when there is one.
+pub fn pair(mut v: ui.View<bloodlive.Msg>, now: ui.ImageId, before: ui.ImageId, w: f32, h: f32, split: f32) {
+    v.stack("pair", ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(h) }) { mut v =>
+        v.image("pic", ui.Size { w, h }, now)
+        if before.is_none() { return }
+        v.row("was", ui.Box { w: bloodlive.theme.fixed(w * split), h: bloodlive.theme.fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.image("pic", ui.Size { w, h }, before) }
+    }
+}
+
 /// A line that is dragged across a picture: as it came on the left, as it is shown on the right.
-/// The names of the two sides stand `down` from the top.
-pub fn divider(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, h: f32, down: f32) {
+/// The names of the two sides stand `down` from the top, and the picture starts `left` points in.
+pub fn divider(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, left: f32, w: f32, h: f32, down: f32) {
     let sk = s.skin()
     v.stack("split", ui.Box { w: bloodlive.theme.fixed(w), h: bloodlive.theme.fixed(h) }) { mut v =>
-        v.on_click(.Nothing)
-        v.on_drag { ev => if ev.kind == .Cancel { .None } else { .Some(.Split(ev.ratio_x())) } }
-        v.describe_click_label("Move the line between the original and your picture")
-        v.describe_range(s.split, 0.0, 1.0, true, true)
-        let x = std.f32.round(w * s.split)
+        let x = w * s.split
+        // Only the line is taken hold of. A press beside it puts it there.
+        let hold: f32 = 48.0
+        v.row("reach", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.clamp(x - hold / 2.0, 0.0, w - hold), right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("line", ui.Box { w: bloodlive.theme.fixed(hold), h: .Fill }) { mut v =>
+                v.on_click(.Nothing)
+                v.on_drag { ev => if ev.kind == .Cancel { .None } else { .Some(.Split((ev.x - left) / w)) } }
+                v.describe_click_label("Move the line between the original and your picture")
+                v.describe_range(s.split, 0.0, 1.0, true, true)
+            }
+        }
         v.canvas("line", ui.Size { w, h }) { mut c, _ =>
             c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), ui.canvas.StrokeStyle { width: 4.0, ink: bloodlive.theme.tint(0x000000, 0.35) })
             c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), ui.canvas.StrokeStyle { width: 2.0, ink: bloodlive.theme.ink(0xFFFFFF) })
@@ -130,7 +147,7 @@ pub fn divider(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, h: f32
         v.row("names", ui.Box { w: .Fill, h: bloodlive.theme.fixed(down + 54.0), align: .Center, pad: ui.Insets { left: 14.0, right: 14.0, top: down, bottom: 0.0 } }) { mut v =>
             v.row("a", ui.Box { w: .Hug, h: bloodlive.theme.fixed(30.0), align: .Center, style: plate, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => bloodlive.theme.say(mut v, "t", "Original", 13.0, bloodlive.theme.SEMIBOLD, 0xFFFFFF) }
             v.space()
-            let plain = bloodlive.player.look_of(s.cfg, 0.0).plain()
+            let plain = bloodlive.player.look_of(s.cfg).plain()
             v.row("b", ui.Box { w: .Hug, h: bloodlive.theme.fixed(30.0), align: .Center, style: plate, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => bloodlive.theme.say(mut v, "t", if plain { "Nothing changed yet" } else { "Your picture" }, 13.0, bloodlive.theme.SEMIBOLD, 0xFFFFFF) }
         }
     }
@@ -252,10 +269,8 @@ priv fn wall(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
         let heard = s.ear == k
         let over = s.t - s.stirred < 2.8 && s.px >= box.x && s.px < box.x + box.w && s.py >= box.y && s.py < box.y + box.h
         placed(mut v, "wall$k", box) { mut v =>
-            let clear = ui.Style { bg: .Some(bloodlive.theme.ink(0x050505)), hover_bg: .Some(bloodlive.theme.ink(0x050505)), pressed_bg: .Some(bloodlive.theme.ink(0x050505)), clip_children: true }
-            v.stack("in", ui.Box { w: bloodlive.theme.fixed(box.w), h: bloodlive.theme.fixed(box.h), style: v.style(clear) }) { mut v =>
-                v.on_click(.Ear(k))
-                v.describe_click_label("Listen to ${s.lib.channels[ix].name}")
+            let back = ui.Style { bg: .Some(bloodlive.theme.ink(0x050505)), clip_children: true }
+            v.stack("in", ui.Box { w: bloodlive.theme.fixed(box.w), h: bloodlive.theme.fixed(box.h), style: v.style(back) }) { mut v =>
                 if phase == .Playing { v.image("p", ui.Size { w: box.w, h: box.h }, if k == 0 { s.video } else { s.tiles[k - 1].image }) } else {
                     v.col("w", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                         logo(s, mut v, "l", ix, 120.0, 74.0, bloodlive.theme.ink(sk.card))
@@ -354,17 +369,13 @@ pub fn player(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     if s.float { small(s, mut v, vp); return }
     let (name, sub) = air(s)
     let age = (s.t - s.tuned).to_f32()
-    let clear = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }
     let many = s.tiles.len() > 0
     if many { wall(s, mut v, vp) } else {
-        // The picture itself is a button: a click shows or hides nothing, it pauses, as players do.
-        v.stack("video", ui.Box { w: .Fill, h: .Fill, style: v.style(clear) }) { mut v =>
-            v.on_click(.TogglePause)
-            v.describe_click_label("Pause or play")
+        v.stack("video", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if s.phase == .Playing || s.phase == .Ended {
                 let box = s.picture(vp.w, vp.h)
                 if box.w * box.h < vp.w * vp.h * 0.985 && !s.glow.is_none() { v.image("glow", vp, s.glow) }
-                placed(mut v, "at", box) { mut v => v.image("pic", ui.Size { w: box.w, h: box.h }, s.video) }
+                placed(mut v, "at", box) { mut v => pair(mut v, s.video, s.before, box.w, box.h, s.split) }
             }
         }
     }
@@ -415,7 +426,7 @@ pub fn player(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
         let box = s.fitted(vp.w, vp.h)
         // The names stay clear of the bar along the top.
         let top = std.num.max(74.0 - box.y, 0.0)
-        placed(mut v, "compare", ui.Rect { x: box.x, y: box.y + top, w: box.w, h: box.h - top }) { mut v => divider(s, mut v, box.w, box.h - top, 34.0) }
+        placed(mut v, "compare", ui.Rect { x: box.x, y: box.y + top, w: box.w, h: box.h - top }) { mut v => divider(s, mut v, box.x, box.w, box.h - top, 34.0) }
     }
     let show = v.spring("chrome", if s.controls() { 1.0 } else { 0.0 }, motion.SETTLE)
     if show > 0.01 {
@@ -497,11 +508,7 @@ pub fn player(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
 /// pointer is over it.
 priv fn small(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let sk = s.skin()
-    let clear = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }
-    v.stack("video", ui.Box { w: .Fill, h: .Fill, style: v.style(clear) }) { mut v =>
-        v.on_click(.Nothing)
-        v.on_drag { ev => if ev.kind == .Start { .Some(.Carry) } else { .None } }
-        v.describe_click_label("Move the window")
+    v.stack("video", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if s.phase == .Playing || s.phase == .Ended { v.image("pic", vp, s.video) } else {
             v.col("w", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 bloodlive.theme.say(mut v, "t", if s.phase == .Failed { "Not answering" } else { "Tuning in" }, 14.0, bloodlive.theme.MEDIUM, sk.soft)

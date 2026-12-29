@@ -76,6 +76,9 @@ pub struct Config {
     /// Seconds until the controls hide, and whether the wheel changes the volume.
     pub hide: u64 = 3
     pub wheel: bool = false
+    /// A click on the picture pauses it, and two fill the screen.
+    pub tap: bool = true
+    pub double: bool = true
     pub ambient: bool = false
     pub delays: Vec<Delay> = []
     /// Subtitles: size in percent, an index into the colours, percent up from the bottom, and a dark plate.

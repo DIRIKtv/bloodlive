@@ -218,18 +218,38 @@ test "the guide's category survives a refresh of the list" {
     assert s.guide_name() == "All channels"
 }
 
-test "the comparing line follows the picture, also where its sides are cut off" {
-    assert share(0.5, 1.6, 2.4) == 0.5 && share(0.25, 1.0, 2.0) == 0.375 && share(0.25, 2.0, 1.0) == 0.25
+test "comparing needs a picture on the whole window, and the line goes where the picture is pressed" {
     let s = evening()
     s.act(.Compare)
-    assert s.raw() == 0.0
+    assert !s.pairing()
     s.full = true
     s.video_w = 1280
     s.video_h = 720
-    s.act(.Split(0.3))
-    assert s.raw() == 0.3
+    assert s.pairing()
+    s.w = 1000.0
+    s.h = 1000.0
+    s.px = 300.0
+    let _ = on(mut s, .Poke, ui.Cmds.new())
+    assert s.split == 0.3 && !s.paused
     s.fresh_picture()
-    assert !s.comparing && s.raw() == 0.0
+    assert !s.comparing && !s.pairing()
+}
+
+test "one press on the picture pauses, two fill the screen" {
+    let s = evening()
+    s.current = .Some(0)
+    s.phase = .Playing
+    s.full = true
+    s.t = 10.0
+    let _ = on(mut s, .Poke, ui.Cmds.new())
+    assert s.paused && !s.fullscreen
+    s.t = 10.2
+    let _ = on(mut s, .Poke, ui.Cmds.new())
+    assert !s.paused && s.fullscreen
+    s.cfg.tap = false
+    s.t = 20.0
+    let _ = on(mut s, .Poke, ui.Cmds.new())
+    assert !s.paused && s.fullscreen
 }
 
 test "a jump goes as far as the viewer chose" {
