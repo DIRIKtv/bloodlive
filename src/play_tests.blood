@@ -184,3 +184,60 @@ test "a hidden category leaves the lists and comes back" {
     s.act(.HideCat { kind: 0, g })
     assert s.shown.len() == 3 && !s.is_hidden(0) && s.guided.len() == 1
 }
+
+test "the guide shows one category at a time" {
+    let s = evening()
+    // Tiny Orbit, in Kids, gets a guide of its own.
+    s.guide.lanes.push([bloodlive.epg.Programme { start: s.now, stop: s.now + 3600, title: "Rockets" }])
+    s.lanes[2] = .Some(1)
+    s.sort_guided()
+    let news = s.lib.channels[0].group
+    let kids = s.lib.channels[2].group
+    assert s.guide_shown.len() == 2 && s.guide_counts[news] == 1 && s.guide_counts[kids] == 1 && s.guide_name() == "All channels"
+    s.guide_menu = true
+    s.act(.GuidePick(.Group(kids)))
+    assert !s.guide_menu && s.guide_shown.len() == 1 && s.guide_shown[0] == 2 && s.guide_name() == "Kids"
+    // Search still looks through every channel's guide.
+    s.query = "lights"
+    s.search()
+    assert s.hits.len() > 0
+    s.act(.GuidePick(.Favorites))
+    assert s.guide_shown.is_empty()
+    // Hiding the category that is open goes back to all of them.
+    s.act(.GuidePick(.Group(kids)))
+    s.act(.HideCat { kind: 0, g: kids })
+    assert s.guide_shelf == .All && s.guide_shown.len() == 1 && s.guide_shown[0] == 0
+}
+
+test "the guide's category survives a refresh of the list" {
+    let s = evening()
+    s.act(.GuidePick(.Group(s.lib.channels[0].group)))
+    s.take_library(bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1 group-title=\"Kids\",Tiny Orbit\nhttp://tv.example/3\n#EXTINF:-1 group-title=\"News\",Evening News\nhttp://tv.example/1\n"))
+    assert s.guide_name() == "News"
+    s.take_library(bloodlive.m3u.parse("#EXTM3U\n#EXTINF:-1 group-title=\"Kids\",Tiny Orbit\nhttp://tv.example/3\n"))
+    assert s.guide_name() == "All channels"
+}
+
+test "the comparing line follows the picture, also where its sides are cut off" {
+    assert share(0.5, 1.6, 2.4) == 0.5 && share(0.25, 1.0, 2.0) == 0.375 && share(0.25, 2.0, 1.0) == 0.25
+    let s = evening()
+    s.act(.Compare)
+    assert s.raw() == 0.0
+    s.full = true
+    s.video_w = 1280
+    s.video_h = 720
+    s.act(.Split(0.3))
+    assert s.raw() == 0.3
+    s.fresh_picture()
+    assert !s.comparing && s.raw() == 0.0
+}
+
+test "a jump goes as far as the viewer chose" {
+    let s = evening()
+    s.current = .Some(0)
+    s.phase = .Playing
+    s.cfg.jump = 30
+    s.heed(bloodlive.player.Reach { pos: 100.0, from: 20.0, to: 106.0 })
+    s.act(.Replay(false))
+    assert s.reach.pos == 70.0
+}

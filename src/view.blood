@@ -166,27 +166,49 @@ pub fn columns(w: f32) -> (u64, f32) {
 }
 
 priv fn logo_mark(sk: bloodlive.theme.Skin, mut v: ui.View<bloodlive.Msg>) {
-    // A drop with a play sign cut into it.
     v.canvas("mark", ui.Size { w: 26.0, h: 26.0 }) { mut c, _ => bloodlive.view.mark(sk, mut c, 26.0) }
     v.decorative()
 }
 
+/// A drop cut by one groove, so that a play arrow sits inside it. tools/icon.py draws the same shape.
 pub fn mark(sk: bloodlive.theme.Skin, mut c: ui.canvas.Ctx, size: f32) {
-    let k = size / 24.0
+    // In units of the drop's round part: its middle is 0, 0 and its tip's middle is 0, -1.22.
     let ink = bloodlive.theme.ink(sk.brand)
-    let mid = ui.canvas.Pt.new(12.0 * k, 14.8 * k)
-    let last = ui.canvas.Pt.new(12.0 * k, 1.5 * k)
-    // Straight sides from the tip touch the circle this far round from the top.
-    let touch: f32 = 0.95
-    for i in 0..=41u64 {
-        let a = touch + (6.283185 - 2.0 * touch) * std.num.min(i, 40).to_f32() / 40.0
-        let p = if i == 41 { ui.canvas.Pt.new(12.0 * k, 1.5 * k) } else {
-            ui.canvas.Pt.new((12.0 + std.f32.sin(a) * 7.6) * k, (14.8 - std.f32.cos(a) * 7.6) * k)
+    // The part around the groove, as a fan from the groove's point: up over the tip, then round the right side.
+    let touch: f32 = 0.8447
+    let from = spot(size, 0.67, 0.0)
+    let last = spot(size, -0.6396, -0.7858)
+    for i in 0..=48u64 {
+        let p = if i <= 12 {
+            let a = touch * (i.to_f32() / 6.0 - 1.0)
+            spot(size, std.f32.sin(a) * 0.19, -1.22 - std.f32.cos(a) * 0.19)
+        } else {
+            let a = touch + (3.82 - touch) * (i - 13).to_f32() / 35.0
+            spot(size, std.f32.sin(a), 0.0 - std.f32.cos(a))
         }
-        c.tri_solid(mid, last, p, ink, 0)
+        c.tri_solid(from, last, p, ink, joints(i == 0, i == 48))
         last = p
     }
-    c.tri_solid(ui.canvas.Pt.new(9.9 * k, 11.4 * k), ui.canvas.Pt.new(9.9 * k, 18.2 * k), ui.canvas.Pt.new(15.8 * k, 14.8 * k), bloodlive.theme.ink(sk.bg), 0)
+    // The arrow: its point and two corners, then the round back as a fan from the lower corner.
+    let low = spot(size, -0.7842, 0.6205)
+    let high = spot(size, -0.7842, -0.6205)
+    c.tri_solid(spot(size, 0.25, 0.0), low, high, ink, ui.engine.TRI_SHARP_BC)
+    last = high
+    for i in 1..=15u64 {
+        let a = 5.3818 - (5.3818 - 4.0430) * i.to_f32() / 16.0
+        let p = spot(size, std.f32.sin(a), 0.0 - std.f32.cos(a))
+        c.tri_solid(low, last, p, ink, joints(false, i == 15))
+        last = p
+    }
+}
+
+/// Smooths a fan's outer edges only; the ones its triangles share would show as seams.
+priv fn joints(first: bool, last: bool) -> u32 {
+    (if first { 0u32 } else { ui.engine.TRI_SHARP_AB }) | (if last { 0u32 } else { ui.engine.TRI_SHARP_CA })
+}
+
+priv fn spot(size: f32, x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new((0.5 + x / 2.6) * size, (0.5 + (y + 0.205) / 2.6) * size)
 }
 
 /// PillNav: the plate behind the open page glides between tabs.
@@ -344,11 +366,12 @@ priv fn keys(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
         v.key(.Down, none, .Louder(-5))
         // With rewinding switched off there is nothing to go back to, so the arrows change channels.
         let fixed = s.cfg.rewind == 0 && s.clip.is_none()
-        v.key(.Left, none, if fixed { .Step(-1) } else { .Jump(0 - bloodlive.JUMP) })
-        v.key(.Right, none, if fixed { .Step(1) } else { .Jump(bloodlive.JUMP) })
+        v.key(.Left, none, if fixed { .Step(-1) } else { .Jump(0 - s.cfg.jump.to_i64()) })
+        v.key(.Right, none, if fixed { .Step(1) } else { .Jump(s.cfg.jump.to_i64()) })
         v.key(letter('w'), none, .Float)
         v.key(letter('v'), none, .Wall)
         v.key(letter('i'), none, .Stats)
+        if s.phase == .Playing && s.tiles.is_empty() { v.key(letter('x'), none, .Compare) }
         v.key(letter('c'), none, .OpenMenu(.Subs))
         if s.current is .Some(ix) { v.key(letter('s'), none, .Favorite(ix)) }
     }

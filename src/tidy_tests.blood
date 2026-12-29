@@ -21,8 +21,8 @@ test "ordinary names are left alone" {
 }
 
 test "categories keep their country and stop shouting" {
-    assert category("US| NEWS") == "US News"
-    assert category("|UK| SPORTS ✪ HD") == "UK Sports HD"
-    assert category("##### FILMS AND SERIES #####") == "Films and Series"
+    assert category("US| NEWS") == "US NEWS" && category("NCAAM") == "NCAAM" && category("Ncaaw") == "Ncaaw"
+    assert category("|UK| SPORTS ✪ HD") == "UK SPORTS HD"
+    assert category("##### FILMS AND SERIES #####") == "FILMS AND SERIES"
     assert category("Documentary") == "Documentary" && category("Sci-Fi") == "Sci-Fi" && category("####") == "####"
 }

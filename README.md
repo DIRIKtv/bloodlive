@@ -24,13 +24,15 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 | ![A series and its episodes](docs/screens/series.png) | ![Recordings](docs/screens/tapes.png) |
 | ![Live TV](docs/screens/live.png) | ![Search](docs/screens/search.png) |
 
+![Picture settings: the original on the left, sharpened on the right](docs/screens/picture.jpg)
+
 ![The Blood theme](docs/screens/blood.png)
 
 ## What it does
 
 **Watching**
 
-- **Pause and rewind live TV**, up to an hour back. Jump back 15 seconds, or see the last 15 again in slow motion.
+- **Pause and rewind live TV**, up to an hour back. Jump back 15 seconds, or as far as you set, or see that stretch again in slow motion.
 - **Catch-up:** play programmes that already aired, or start the one that is on from its beginning, on channels whose provider keeps them.
 - **Films and series** from Xtream logins, with details, "Continue watching" and the next episode by itself.
 - **Several channels at once**, up to four. The one you point at is the one you hear.
@@ -40,13 +42,15 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 **Finding**
 
 - **Search** covers channels, the whole guide, films and series.
-- **The guide** reads XMLTV, plain or gzipped, up to a week ahead and as far back as your provider keeps programmes.
+- **The guide** reads XMLTV, plain or gzipped, up to a week ahead and as far back as your provider keeps programmes. Show one category at a time, or only your favorites.
 - **Hide categories** you never watch with **Edit** beside "Categories".
 - **Tidy names** turn "US| ESPN ᴴᴰ" into "ESPN" with a small HD mark.
 
 **Picture and sound**
 
-- Audio delay, kept for each channel. Even loudness. Sharpening and smoother upscaling for poor streams.
+- Sharpening, a noise filter, brightness, contrast, color and gamma. **See the difference** by dragging a line between the original and your picture, in the settings or over what you are watching.
+- Even loudness, extra volume for quiet channels, stereo or mono, the sound output, and an audio delay kept for each channel.
+- Preferred audio and subtitle languages, a buffer that starts fast or runs steady, deinterlacing, and smoother upscaling.
 - Subtitles in the size, color and position you like. Audio tracks, picture shape, and a glow that spills onto the black bars.
 
 **Your provider**
@@ -117,8 +121,8 @@ BloodLive needs a processor from 2013 or later (AVX2) on Windows and Linux.
 | Ctrl+K, or Cmd+K on a Mac | Search |
 | Esc | Close, or go back |
 | Space | Pause or play |
-| B | Back 15 seconds |
-| N | The last 15 seconds again, in slow motion |
+| B | Back 15 seconds, or the jump you set |
+| N | That stretch again, in slow motion |
 | G | Go live |
 | R | Start or stop recording |
 | M | Mute |
@@ -126,13 +130,14 @@ BloodLive needs a processor from 2013 or later (AVX2) on Windows and Linux.
 
 | Key | In the player |
 |---|---|
-| Left, Right | Back or ahead 15 seconds. Previous or next channel when rewinding is off |
+| Left, Right | Back or ahead by the same jump. Previous or next channel when rewinding is off |
 | Up, Down | Volume |
 | F or F11 | Full screen |
 | W | The small window that stays on top |
 | V | Add another channel beside this one |
 | L | Channel list |
 | C | Subtitles |
+| X | Compare the picture with the original |
 | I | Stream details |
 | S | Add to or remove from favorites |
 
@@ -197,7 +202,7 @@ Every update is a release with notes. To make one:
 
 1. Change the version in `package.blood` and `src/state.blood`.
 2. Describe the changes in a new section of `CHANGELOG.md`.
-3. Commit, then `git tag v0.3.1` and `git push origin main v0.3.1`.
+3. Commit, then `git tag v0.4.0` and `git push origin main v0.3.1`.
 
 GitHub Actions tests and builds each system, draws every page with the packaged app, and publishes the
 release with that changelog section as its notes.

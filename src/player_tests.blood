@@ -22,3 +22,20 @@ test "a clock that is set again leaves the time line even" {
     p.notice(9010.0)
     assert p.even(9010.0) == 66.0
 }
+
+test "picture filters are only there when something is set" {
+    assert filters(Look {}, 576) == "" && filters(Look { raw: 0.5 }, 576) == "" && Look { raw: 0.3 }.plain()
+    assert filters(Look { sharpen: 1 }, 576) == "lavfi=[unsharp=5:5:0.6:3:3:0.0]"
+    assert filters(Look { sharpen: 3, denoise: 2 }, 1080) == "lavfi=[hqdn3d=5:4:8:6,unsharp=7:7:2.0:3:3:0.0]"
+    // 4K is left alone, except for colours.
+    assert filters(Look { sharpen: 3 }, 2160) == ""
+    assert filters(Look { color: 100, bright: 40 }, 2160) == "lavfi=[eq=brightness=-0.050:contrast=1.000:saturation=2.000:gamma=1.000]"
+    let half = filters(Look { sharpen: 2, raw: 0.5 }, 576)
+    assert half.contains("split[o][f];[f]unsharp=5:5:1.2:3:3:0.0[s]") && half.contains("crop=w=trunc(iw*0.500/2)*2") && half.contains("overlay=x=0:y=0")
+}
+
+test "sound outputs are read without the names of whole sound systems" {
+    let list = outlets("[{\"name\":\"auto\",\"description\":\"Autoselect device\"},{\"name\":\"wasapi\",\"description\":\"All\"},{\"name\":\"wasapi/{1}\",\"description\":\"Headphones\"},{\"name\":\"wasapi/{2}\"}]")
+    assert list.len() == 2 && list[0].id == "wasapi/{1}" && list[0].name == "Headphones" && list[1].name == "wasapi/{2}"
+    assert outlets("").is_empty()
+}

@@ -53,6 +53,14 @@ struct Reel {
     shot: bool
     exe: str
     screens: Vec<Screen> = []
+    /// The player behind the picture in Settings while that is open, the clip it shows, and when
+    /// it and the sound outputs were last looked at.
+    samples: Vec<bloodlive.player.Player> = []
+    clip: str = ""
+    sample_at: f64 = -1.0
+    outlets_at: f64 = -9.0
+    /// Points the wheel turned that did not make a whole notch yet.
+    turned: f32 = 0.0
     decks: Vec<Deck> = []
     decks_at: f64 = 0.0
     /// Sound as last set: which picture, how loud, muted, how many pictures.
@@ -246,6 +254,50 @@ fn tile(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.
     moved
 }
 
+const SAMPLE_SLOT: u32 = 60
+
+/// The clip that shows what the picture settings do, or "" when it is missing.
+fn sample_clip(dir: str) -> str needs { std.sys.Fs } {
+    for path in ["$dir/sample.mp4", "$dir/../Resources/sample.mp4", "$dir/assets/sample.mp4", "assets/sample.mp4"] { if std.sys.Fs.exists(path) ?? false { return path.clone() } }
+    ""
+}
+
+/// Plays the sample behind the picture settings with the same filters as everything else.
+fn show_sample(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut r: Reel, scale: f32) -> bool needs { ui.WindowHost, bloodlive.native.Sys } {
+    if s.page != .Settings || s.tab != PICTURE_TAB || s.full || r.clip.is_empty() {
+        for one in mut r.samples { one.close() }
+        r.samples.clear()
+        s.sample = ui.ImageId.none()
+        return false
+    }
+    if r.samples.is_empty() {
+        let made = bloodlive.player.open(r.exe, .Tile, true)
+        if !made.ready() { r.clip = ""; return false }
+        made.dress(s.cfg)
+        made.set("loop-file", "inf")
+        made.set("panscan", "1.0")
+        made.play(bloodlive.player.Item { url: r.clip.clone(), live: false })
+        r.samples.push(move made)
+        r.sample_at = s.t
+        return false
+    }
+    let _ = r.samples[0].poll()
+    if r.samples[0].phase == .Failed { r.clip = ""; return false }
+    if r.samples[0].phase != .Playing { return false }
+    if s.t - r.sample_at > 0.3 { r.sample_at = s.t; r.samples[0].measure() }
+    let wide = bloodlive.view.sample_width(w.vp().w)
+    let tall = bloodlive.view.SAMPLE_H
+    if r.samples[0].video_h > 0 {
+        let raw = share(s.split, wide / tall, r.samples[0].video_w.to_f32() / r.samples[0].video_h.to_f32())
+        r.samples[0].compare(std.f32.round(raw * 200.0) / 200.0)
+    }
+    let (pw, ph) = pixels_for(wide, tall, scale)
+    if !r.samples[0].draw(pw, ph) { return false }
+    let id = stream(mut sh, s.sample, ui.ExternalSlot { raw: SAMPLE_SLOT }, r.samples[0].pixels(), r.samples[0].w, r.samples[0].h_px)
+    if id != s.sample { s.sample = id; w.invalidate() }
+    true
+}
+
 /// Fetches the newest video frames and moves the backdrop on. True when anything changed.
 fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel) -> bool needs { ui.WindowHost, bloodlive.native.Sys } {
     let moved = false
@@ -271,6 +323,13 @@ fn advance(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: bloodli
             }
         }
         moved = tile(mut sh, mut w, mut s, mut p, mut r, scale) || moved
+        moved = show_sample(mut sh, mut w, mut s, mut r, scale) || moved
+        p.compare(s.raw())
+        if s.page == .Settings && s.tab == 2 && !s.full && s.t - r.outlets_at > 3.0 {
+            r.outlets_at = s.t
+            let now = p.outlets()
+            if now != s.outlets { s.outlets = move now; w.invalidate() }
+        }
     }
 
     // The backdrop moves thirty times a second while it can be seen.
@@ -384,6 +443,7 @@ fn unused(base: str) -> str needs { std.sys.Fs } {
 /// Lets go of every extra player.
 fn strike(mut p: bloodlive.player.Player, mut r: Reel) needs { std.sys.Fs, bloodlive.native.Sys } {
     for sc in mut r.screens { sc.p.close() }
+    for one in mut r.samples { one.close() }
     for d in mut r.decks {
         if d.inline { continue }
         let path = d.p.tape_path()

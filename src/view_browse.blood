@@ -316,7 +316,7 @@ priv const SPAN: i64 = 10800
 
 priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32, order: u64) {
     let sk = s.skin()
-    let ix = s.guided[at]
+    let ix = s.guide_shown[at]
     let c = s.lib.channels[ix]
     let .Some(ln) = s.lanes[ix] else { return }
     let list = s.guide.lanes[ln]
@@ -374,6 +374,49 @@ priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32,
     }
 }
 
+priv const HOURS_H: f32 = 40.0
+
+/// The key of the guide's list, so each category keeps its own scroll position.
+pub fn guide_key(shelf: bloodlive.Shelf) -> str {
+    match shelf { .All => "lanes", .Favorites => "lanes-fav", .Recents => "lanes-rec", .Group(g) => "lanes-$g" }
+}
+
+/// Names the category the guide is on, and opens the list of them.
+priv fn guide_button(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+    let sk = s.skin()
+    let st = v.style(ui.Style { radius: sk.r(12.0), bg: .Some(bloodlive.theme.ink(if s.guide_menu { sk.raised_over } else { sk.raised })), hover_bg: .Some(bloodlive.theme.ink(sk.raised_over)) })
+    v.row("cat", ui.Box { w: bloodlive.theme.fixed(NAMES - 10.0), h: bloodlive.theme.fixed(38.0), align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.on_click(.GuideMenu)
+        v.describe_click_label("Category: ${s.guide_name()}")
+        bloodlive.theme.line(mut v, "t", s.guide_name(), 14.0, bloodlive.theme.SEMIBOLD, sk.text, NAMES - 62.0)
+        v.space()
+        bloodlive.icon.show(mut v, "i", .Below, 15.0, bloodlive.theme.ink(sk.soft))
+    }
+}
+
+/// The categories with something in the guide, under the button that opens them.
+priv fn guide_menu(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
+    let sk = s.skin()
+    let clear = ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }
+    let top = 44.0 + 8.0 + HOURS_H + 4.0
+    v.col("cats", ui.Box { w: .Fill, h: .Fill, style: v.style(clear), pad: ui.Insets { left: EDGE, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        // A click anywhere else closes it.
+        v.on_click(.GuideMenu)
+        v.describe_click_label("Close the categories")
+        let st = v.style(ui.Style { radius: sk.r(bloodlive.theme.RADIUS), bg: .Some(bloodlive.theme.ink(sk.card_over)), border_w: 1.0, border: .Some(bloodlive.theme.ink(sk.line)), clip_children: true, shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.5, fade_enter: true, enter_dy: 0.0 - 6.0, animate: true })
+        v.scroll("list", ui.Box { w: bloodlive.theme.fixed(SIDE + 16.0), h: .Hug, max_h: std.num.max(vp.h - HEAD - top - 24.0, 160.0), gap: 2.0, style: st, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.on_click(.Nothing)
+            side_row(s, mut v, "all", .Some(.Tv), "All channels", s.guided.len(), s.guide_shelf == .All, .None, .GuidePick(.All), 99)
+            side_row(s, mut v, "fav", .Some(.Heart), "Favorites", s.with_guide(s.favorites), s.guide_shelf == .Favorites, .None, .GuidePick(.Favorites), 99)
+            side_row(s, mut v, "rec", .Some(.Clock), "Recent", s.with_guide(s.recents), s.guide_shelf == .Recents, .None, .GuidePick(.Recents), 99)
+            gap(mut v, "g", 6.0)
+            for g in 0..std.num.min(s.lib.groups.len(), s.guide_counts.len()) {
+                if s.guide_counts[g] > 0 { side_row(s, mut v, "g$g", .None, s.lib.groups[g].name, s.guide_counts[g], s.guide_shelf == .Group(g), .None, .GuidePick(.Group(g)), 99) }
+            }
+        }
+    }
+}
+
 pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     let sk = s.skin()
     if s.lib.channels.is_empty() { home(s, mut v, vp); return }
@@ -384,7 +427,7 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
     }
     let w = std.f32.floor(vp.w - EDGE * 2.0 - NAMES)
     let k = w / SPAN.to_f32()
-    v.col("guide", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+    v.stack("guide", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("in", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         v.row("bar", ui.Box { h: bloodlive.theme.fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
             bloodlive.fx.split(mut v, "t", sk.cap("Guide"), 32.0, bloodlive.theme.SEMIBOLD, sk.text, s.age())
             v.space()
@@ -401,8 +444,9 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
             button(sk, mut v, "now", .Some(.Clock), "Now", .Quiet, .Go(.Guide))
             icon_button(sk, mut v, "r", .Right, "Later", 38.0, sk.soft, .Shift(5400))
         }
-        v.row("hours", ui.Box { h: bloodlive.theme.fixed(22.0) }) { mut v =>
-            v.rect("g", ui.Box { w: bloodlive.theme.fixed(NAMES), h: bloodlive.theme.fixed(1.0) })
+        v.row("hours", ui.Box { h: bloodlive.theme.fixed(HOURS_H), align: .Center }) { mut v =>
+            guide_button(s, mut v)
+            v.rect("g", ui.Box { w: bloodlive.theme.fixed(10.0), h: bloodlive.theme.fixed(1.0) })
             for i in 0..6u64 {
                 let at = s.guide_from + i.to_i64() * 1800
                 v.col_ix(i, ui.Box { w: bloodlive.theme.fixed(1800.0 * k), h: .Hug }) { mut v =>
@@ -410,24 +454,31 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
                 }
             }
         }
+        if s.guide_shown.is_empty() {
+            if s.guide_shelf == .Recents { empty(sk, mut v, .Clock, "Nothing here yet", "Channels you watch show up here when they have a guide.") }
+            else { empty(sk, mut v, .Heart, "No favorites with a guide", "Press the heart on a channel to keep it here.") }
+            return
+        }
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let first = std.num.min(if s.guide_row > 2 { s.guide_row - 2 } else { 0 }, s.guided.len())
-            let last = std.num.min(first + (vp.h / LANE_H).to_u64() + 5, s.guided.len())
-            v.scroll("lanes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let first = std.num.min(if s.guide_row > 2 { s.guide_row - 2 } else { 0 }, s.guide_shown.len())
+            let last = std.num.min(first + (vp.h / LANE_H).to_u64() + 5, s.guide_shown.len())
+            v.scroll(guide_key(s.guide_shelf), ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if first > 0 { gap(mut v, "above", first.to_f32() * LANE_H) }
                 for i in first..last { lane(s, mut v, i, w, if s.guide_row == 0 { i } else { 0 }) }
-                if last < s.guided.len() { gap(mut v, "below", (s.guided.len() - last).to_f32() * LANE_H) }
+                if last < s.guide_shown.len() { gap(mut v, "below", (s.guide_shown.len() - last).to_f32() * LANE_H) }
                 gap(mut v, "end", 24.0)
             }
             let x = (s.now - s.guide_from).to_f32() * k
             if x > 0.0 && x < w {
-                v.canvas("line", ui.Size { w: vp.w - EDGE * 2.0, h: vp.h - HEAD - 90.0 }) { mut c, _ =>
+                v.canvas("line", ui.Size { w: vp.w - EDGE * 2.0, h: vp.h - HEAD - 60.0 - HOURS_H }) { mut c, _ =>
                     let st = ui.canvas.StrokeStyle { width: 2.0, ink: bloodlive.theme.ink(sk.live), caps: ui.CAP_ROUND }
-                    c.line(ui.canvas.Pt.new(NAMES + x, 0.0), ui.canvas.Pt.new(NAMES + x, vp.h - HEAD - 90.0), st)
+                    c.line(ui.canvas.Pt.new(NAMES + x, 0.0), ui.canvas.Pt.new(NAMES + x, vp.h - HEAD - 60.0 - HOURS_H), st)
                 }
                 v.decorative()
             }
         }
+    }
+    if s.guide_menu { guide_menu(s, mut v, vp) }
     }
 }
 

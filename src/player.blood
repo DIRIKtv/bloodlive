@@ -17,6 +17,66 @@ pub enum Phase { Idle, Opening, Playing, Failed, Ended }
 @derive(Copy, Eq)
 pub enum Role { Main, Tile, Recorder }
 
+/// What is done to the picture before it is shown. `raw` is the share of its width, from the left,
+/// that stays untouched for comparing.
+@derive(Copy, Eq)
+pub struct Look { pub sharpen: u64 = 0, pub denoise: u64 = 0, pub bright: u64 = 50, pub contrast: u64 = 50, pub color: u64 = 50, pub gamma: u64 = 50, pub raw: f32 = 0.0 }
+
+pub fn look_of(c: bloodlive.store.Config, raw: f32) -> Look {
+    Look { sharpen: c.sharpen, denoise: c.denoise, bright: c.bright, contrast: c.contrast, color: c.color, gamma: c.gamma, raw }
+}
+
+/// Whether anything is changed at all.
+pub fn Look.plain(k: Look) -> bool { k.sharpen == 0 && k.denoise == 0 && k.bright == 50 && k.contrast == 50 && k.color == 50 && k.gamma == 50 }
+
+/// Thousandths as ffmpeg writes numbers.
+priv fn dec(x: f32) -> str { seconds((x * 1000.0 + if x < 0.0 { -0.5 } else { 0.5 }).to_i64()) }
+
+/// The filters for a picture `h` lines tall, or "" for none.
+pub fn filters(k: Look, h: u64) -> str {
+    let list: Vec<str> = []
+    // Above full HD there is detail enough, and these would cost too much.
+    if h <= 1200 {
+        if k.denoise > 0 { list.push(if k.denoise == 1 { "hqdn3d=2:1.5:3:2.5" } else { "hqdn3d=5:4:8:6" }) }
+        // A larger picture shows a wider edge at the same size on the screen.
+        let reach = if h < 720 { "5:5" } else { "7:7" }
+        if k.sharpen > 0 { list.push("unsharp=$reach:${match k.sharpen { 1 => "0.6", 2 => "1.2", _ => "2.0" }}:3:3:0.0") }
+    }
+    if k.bright != 50 || k.contrast != 50 || k.color != 50 || k.gamma != 50 {
+        let off: fn(u64) -> f32 = { v => (v.to_f32() - 50.0) / 50.0 }
+        list.push("eq=brightness=${dec(off(k.bright) * 0.25)}:contrast=${dec(1.0 + off(k.contrast) * 0.5)}:saturation=${dec(1.0 + off(k.color))}:gamma=${dec(std.f32.pow(2.0, off(k.gamma)))}")
+    }
+    if list.is_empty() { return "" }
+    let chain: str = ""
+    for one in list { if !chain.is_empty() { chain.push(",") }; chain.push(one) }
+    if k.raw <= 0.0 { return "lavfi=[$chain]" }
+    "lavfi=[split[o][f];[f]$chain[s];[o]crop=w=trunc(iw*${dec(std.num.clamp(k.raw, 0.01, 0.99))}/2)*2:h=ih:x=0:y=0[l];[s][l]overlay=x=0:y=0]"
+}
+
+/// Languages a viewer can prefer, and what streams call them.
+pub const TONGUES: [str; 19] = ["Any", "English", "Spanish", "French", "German", "Italian", "Portuguese", "Dutch", "Polish", "Turkish", "Arabic", "Russian", "Greek", "Romanian", "Swedish", "Hindi", "Chinese", "Japanese", "Korean"]
+priv const TONGUE_CODES: [str; 19] = ["", "eng,en", "spa,es", "fra,fre,fr", "deu,ger,de", "ita,it", "por,pt", "nld,dut,nl", "pol,pl", "tur,tr", "ara,ar", "rus,ru", "ell,gre,el", "ron,rum,ro", "swe,sv", "hin,hi", "zho,chi,zh", "jpn,ja", "kor,ko"]
+
+/// A sound output: mpv's name for it, and the system's.
+@derive(Eq)
+pub struct Outlet { pub id: str, pub name: str }
+
+pub fn outlets(json: str) -> Vec<Outlet> {
+    let out: Vec<Outlet> = []
+    let .Ok(v) = try std.json.Value.parse(json) else { return out }
+    for i in 0..v.len() {
+        let .Some(x) = v.at_view(i) else { break }
+        let id = bloodlive.xtream.field(x, "name")
+        // The first ones name whole sound systems, not something to listen with.
+        if !id.contains("/") { continue }
+        let name = bloodlive.xtream.field(x, "description")
+        out.push(Outlet { name: if name.is_empty() { id.clone() } else { name }, id })
+    }
+    out
+}
+
+pub fn Player.outlets(p: Player) -> Vec<Outlet> needs { bloodlive.native.Sys } { if p.h == 0 { [] } else { outlets(p.text("audio-device-list")) } }
+
 /// Something to play.
 pub struct Item {
     pub url: str
@@ -80,8 +140,13 @@ pub struct Player {
     /// Where the stream is being written, without the ending, and how many files that made so far.
     pub tape: str = ""
     pub part: u64 = 0
-    priv sharpen: u64 = 0
+    priv look: Look = Look {}
+    /// The filters in place.
     priv sharp: str = ""
+    /// How often a dropped live stream may be opened again.
+    priv tries: u64 = 4
+    priv subs: bool = false
+    priv buffer: u64 = 1
 }
 
 /// Where libmpv may be: beside the app first, then wherever the system keeps it.
@@ -123,7 +188,8 @@ pub fn open(dir: str, role: Role, software: bool) -> Player needs { bloodlive.na
     let h = bloodlive.native.Sys.p0(api.create)
     if h == 0 { return silent() }
     let opts = [
-        "terminal=no", "config=no", "load-scripts=no", "ytdl=no", "osc=no"
+        // The app draws its own controls, so mpv shows no bar or words of its own.
+        "terminal=no", "config=no", "load-scripts=no", "ytdl=no", "osc=no", "osd-level=0", "osd-bar=no"
         "input-default-bindings=no", "keep-open=no", "idle=yes", "audio-client-name=BloodLive"
         "cache=yes", "demuxer-max-bytes=64MiB", "demuxer-max-back-bytes=16MiB", "cache-pause-initial=no"
         "network-timeout=20", "sws-fast=yes", "sub-auto=no", "zimg-scaler=spline36", "zimg-fast=yes"
@@ -216,7 +282,11 @@ priv fn Player.load(mut p: Player) needs { bloodlive.native.Sys } {
     p.set("pause", "no")
     p.set("speed", "1")
     p.set("aid", "auto")
-    p.set("sid", "no")
+    p.set("sid", if p.subs && p.role == .Main { "auto" } else { "no" })
+    // A reserve is time a live stream is behind, so it is only as large as the viewer asks for.
+    p.set("cache-pause-initial", if p.buffer == 2 { "yes" } else { "no" })
+    p.set("cache-pause-wait", match p.buffer { 0 => "0.4", 1 => "1", _ => "5" })
+    p.set("demuxer-max-bytes", if p.buffer == 2 && !p.item.live { "200MiB" } else { "64MiB" })
     p.set("start", if p.item.start > 0 { "${p.item.start}" } else { "none" })
     p.set("audio-delay", seconds(p.item.delay))
     if p.role == .Main {
@@ -283,7 +353,7 @@ pub fn Player.stop(mut p: Player) needs { bloodlive.native.Sys } {
 /// Goes to `at` seconds on the stream's clock, kept inside what can be reached.
 pub fn Player.seek(mut p: Player, at: f64) needs { bloodlive.native.Sys } {
     let to = if p.reach.to > p.reach.from { std.num.clamp(at, p.reach.from, p.reach.to) } else if at > 0.0 { at } else { 0.0 }
-    let _ = p.command("seek ${seconds((p.raw(to) * 1000.0).to_i64())} absolute")
+    let _ = p.command("no-osd seek ${seconds((p.raw(to) * 1000.0).to_i64())} absolute")
     p.reach.pos = to
 }
 
@@ -298,6 +368,19 @@ pub fn Player.dress(mut p: Player, c: bloodlive.store.Config) needs { bloodlive.
     p.set("hwdec", if c.software { "no" } else { "auto-copy-safe" })
     // Evens out quiet and loud programmes over about a second, never boosting more than six times.
     p.set("af", if c.level { "lavfi=[dynaudnorm=f=200:g=11:p=0.9:m=6:r=0.15]" } else { "" })
+    p.set("volume-gain", "${std.num.min(c.boost, 12)}")
+    p.set("audio-channels", match c.speakers { 1 => "stereo", 2 => "mono", _ => "auto-safe" })
+    // Headphones that are not plugged in would leave everything silent.
+    let there = false
+    if !c.device.is_empty() { for o in p.outlets() { if o.id == c.device { there = true } } }
+    p.set("audio-device", if there { c.device } else { "auto" })
+    p.set("alang", TONGUE_CODES[std.num.min(c.talk, 18)])
+    p.set("slang", TONGUE_CODES[std.num.min(c.sub_talk, 18)])
+    p.set("subs-fallback", "yes")
+    p.subs = c.sub_auto
+    p.set("deinterlace", match c.deint { 1 => "yes", 2 => "no", _ => "auto" })
+    p.tries = if c.reopen { 4 } else { 0 }
+    p.buffer = c.buffer
     // zimg's spline is sharper and smoother than the quick scaler, and costs a millisecond.
     p.set("sws-allow-zimg", if c.smooth { "yes" } else { "no" })
     p.set("sws-fast", if c.smooth { "no" } else { "yes" })
@@ -307,14 +390,21 @@ pub fn Player.dress(mut p: Player, c: bloodlive.store.Config) needs { bloodlive.
     p.set("sub-ass-override", "force")
     p.set("sub-border-style", if c.sub_plate { "background-box" } else { "outline-and-shadow" })
     p.set("sub-back-color", if c.sub_plate { "#B0000000" } else { "#00000000" })
-    p.sharpen = c.sharpen
+    p.look = look_of(c, p.look.raw)
     p.hone()
 }
 
-/// Sharpens pictures smaller than full HD. Larger ones do not need it, and it would cost too much.
+/// Leaves the left `raw` of the picture as it came, for comparing. 0 ends that.
+pub fn Player.compare(mut p: Player, raw: f32) needs { bloodlive.native.Sys } {
+    if p.look.raw == raw { return }
+    p.look.raw = raw
+    p.hone()
+}
+
+/// Puts the filters in place once the picture's size is known, since they depend on it.
 priv fn Player.hone(mut p: Player) needs { bloodlive.native.Sys } {
-    let want = if p.sharpen == 0 || p.video_h == 0 || p.video_h >= 1080 { "" }
-        else if p.sharpen == 1 { "lavfi=[unsharp=5:5:0.6:3:3:0.0]" } else { "lavfi=[unsharp=5:5:1.2:3:3:0.0]" }
+    if p.video_h == 0 { return }
+    let want = filters(p.look, p.video_h)
     if want == p.sharp { return }
     p.set("vf", want)
     p.sharp = want
@@ -343,7 +433,7 @@ pub fn Player.poll(mut p: Player) -> bool needs { bloodlive.native.Sys } {
                 if reason == 0 && !p.item.live && p.phase == .Playing {
                     p.phase = .Ended
                     changed = true
-                } else if reason == 0 && p.item.live && p.role != .Recorder && p.phase == .Playing && p.again < 4 {
+                } else if reason == 0 && p.item.live && p.role != .Recorder && p.phase == .Playing && p.again < p.tries {
                     // Providers cut live streams now and then; asking again brings most back.
                     let n = p.again + 1
                     p.load()

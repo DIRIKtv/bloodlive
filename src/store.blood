@@ -42,8 +42,40 @@ pub struct Config {
     pub rewind: u64 = 30
     pub level: bool = false
     pub smooth: bool = true
-    /// 0 off, 1 light, 2 strong.
+    /// 0 off, 1 light, 2 medium, 3 strong.
     pub sharpen: u64 = 0
+    /// Noise removed: 0 off, 1 light, 2 strong.
+    pub denoise: u64 = 0
+    /// Combing in broadcast pictures: 0 removed where the stream has it, 1 always, 2 never.
+    pub deint: u64 = 0
+    /// 0 to 100, with 50 leaving the picture as it is.
+    pub bright: u64 = 50
+    pub contrast: u64 = 50
+    pub color: u64 = 50
+    pub gamma: u64 = 50
+    /// The shape a picture starts in, an index into `ASPECTS`.
+    pub shape: u64 = 0
+    /// 0 starts fast, 1 is balanced, 2 waits for a reserve.
+    pub buffer: u64 = 1
+    /// Seconds a jump and an instant replay go.
+    pub jump: u64 = 15
+    /// Decibels added to everything.
+    pub boost: u64 = 0
+    /// 0 as the stream has it, 1 stereo, 2 mono.
+    pub speakers: u64 = 0
+    /// The sound output as mpv names it, or "" for the system's own choice.
+    pub device: str = ""
+    /// Languages asked for first, as indexes into `TONGUES`.
+    pub talk: u64 = 0
+    pub sub_talk: u64 = 0
+    pub sub_auto: bool = false
+    /// Plays the next episode, goes on where a film was left, and opens a dropped stream again.
+    pub next: bool = true
+    pub pick_up: bool = true
+    pub reopen: bool = true
+    /// Seconds until the controls hide, and whether the wheel changes the volume.
+    pub hide: u64 = 3
+    pub wheel: bool = false
     pub ambient: bool = false
     pub delays: Vec<Delay> = []
     /// Subtitles: size in percent, an index into the colours, percent up from the bottom, and a dark plate.
@@ -215,6 +247,7 @@ pub fn adopt(mine: Config, move theirs: Config) -> Config {
     theirs.synced = mine.synced
     theirs.startup = mine.startup
     theirs.software = mine.software
+    theirs.device = mine.device.clone()
     theirs.looked = mine.looked
     theirs.small = mine.small.clone()
     theirs

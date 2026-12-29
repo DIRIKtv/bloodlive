@@ -53,7 +53,9 @@ priv fn pose(mut s: State, name: str) {
             s.go(.Guide)
             if s.guided.len() > 1 { let ix = s.guided[1]; if s.lanes[ix] is .Some(lane) { if bloodlive.epg.on_at(s.guide.lanes[lane], s.now) is .Some(at) { s.act(.Open(.Show { ix, at })) } } }
         }
-        "look" | "playback" | "subtitles" | "recording" | "app" => { s.tab = match name { "look" => 1, "playback" => 2, "subtitles" => 3, "recording" => 4, _ => 5 }; s.go(.Settings) }
+        "categories" => { s.go(.Guide); s.guide_menu = true }
+        "one" => { s.go(.Guide); s.act(.GuidePick(.Group(1))) }
+        "look" | "playback" | "picture" | "subtitles" | "recording" | "app" => { s.tab = match name { "look" => 1, "playback" => 2, "picture" => PICTURE_TAB, "subtitles" => 4, "recording" => 5, _ => 6 }; s.go(.Settings) }
         "news" => { s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "### Added\n- One thing\n- Another thing", file: "", url: "", sums: "" }); s.notes = true }
         "update" => s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "", file: "", url: "", sums: "" })
         "limit" => { s.ask = .Some(Ask { title: "Your provider's limit is reached", body: "This login allows 2 streams at a time, and 2 are in use here or on another device. Opening one more may cut one of them off.", yes: "Open anyway" }) }
@@ -65,11 +67,12 @@ priv fn pose(mut s: State, name: str) {
         }
         "failed" => if s.lib.channels.len() > 0 { s.tune(s.lib.channels.len() - 1) }
         "search" => { s.finding = true; s.query = "ni"; s.search() }
-        "player" | "mini" | "panel" | "menu" => {
+        "player" | "mini" | "panel" | "menu" | "compare" => {
             if s.recents.len() > 0 { let ix = s.recents[0]; s.tune(ix) }
             s.full = name != "mini"
             s.panel = name == "panel"
-            if name == "menu" { s.menu = .Aspect }
+            if name == "menu" || name == "compare" { s.menu = .Aspect }
+            if name == "compare" { s.cfg.sharpen = 3; s.cfg.color = 70; s.todo.push(.Dress); s.comparing = true }
         }
         _ => {}
     }
@@ -83,7 +86,7 @@ priv fn trace(s: State, mut r: Reel) needs { std.sys.Stdio } {
     for sc in r.screens { tiles.push(" ${sc.p.phase}/${sc.p.video_h}") }
     let recs: str = ""
     for x in s.recs { recs.push(" ${x.bytes / 1000}KB${if x.inline { "-inline" } else { "" }}") }
-    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating}")
+    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating} guide=${s.guide_shown.len()} raw=${(s.raw() * 1000.0).to_u64()} vol=${s.volume} cfg=${s.cfg.sharpen}${s.cfg.denoise}/${s.cfg.bright}/${s.cfg.color} dev=${s.outlets.len()} samples=${r.samples.len()}")
 }
 
 /// Puts a theme's typeface in the slots the pages write with.
@@ -152,7 +155,7 @@ priv fn on_screen(s: State) -> Vec<str> {
             }
             .Guide => {
                 let first = if s.guide_row > 2 { s.guide_row - 2 } else { 0 }
-                for i in first..std.num.min(first + (s.h / bloodlive.view.LANE_H).to_u64() + 5, s.guided.len()) { ch.push(s.guided[i]) }
+                for i in first..std.num.min(first + (s.h / bloodlive.view.LANE_H).to_u64() + 5, s.guide_shown.len()) { ch.push(s.guide_shown[i]) }
             }
             .Demand => {
                 let (cols, _, tall) = bloodlive.view.poster_columns(bloodlive.view.grid_width(s.w))
@@ -265,7 +268,7 @@ priv fn lively(s: State) -> bool {
 /// Anything that draws from the clock needs a fresh build each frame.
 priv fn wind(mut w: ui.Scene<Msg>, mut s: State) {
     s.sparks.retain { k => s.t - k.born < bloodlive.fx.SPARK_LIFE }
-    if lively(s) || s.sparks.len() > 0 || s.toast_until > s.t - 0.1 || (s.full && s.t - s.stirred < 3.2) { w.invalidate() }
+    if lively(s) || s.sparks.len() > 0 || s.toast_until > s.t - 0.1 || (s.full && s.t - s.stirred < s.linger() + 0.4) { w.invalidate() }
 }
 
 /// Pages are laid out from the window's size, so a new size needs a new build.
@@ -383,6 +386,13 @@ priv fn listen(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: blo
         }
         if e.kind == ui.engine.EV_SCROLL {
             s.stirred = s.t
+            if s.cfg.wheel && s.full && !s.panel && s.menu == .None && !s.finding && s.sheet == .None && s.ask.is_none() {
+                r.turned += e.b.to_f32() / 16.0
+                // One notch is 24 points on Windows and Linux and 40 on a Mac.
+                let notches = (r.turned / 24.0).to_i64()
+                if notches != 0 { r.turned = 0.0; let _ = bloodlive.on(mut s, .Louder(notches * 5), ui.Cmds.new()); w.invalidate() }
+                continue
+            }
             // A Mac's trackpad already moves smoothly by itself and says so.
             if e.mods & TRACKPAD == 0 {
                 let by = bloodlive.notch(0.0 - e.b.to_f32() / 16.0)
@@ -466,6 +476,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
     let p = bloodlive.player.open(exe, .Main, s.cfg.software)
     s.has_player = p.ready()
     p.dress(s.cfg)
+    if s.cfg.shape > 0 { s.take_shape(s.cfg.shape) }
     if !s.has_player { s.wish = "" }
     if !s.cfg.sync_dir.is_empty() { s.todo.push(.Job(.SyncIn { dir: s.cfg.sync_dir.clone(), since: s.cfg.synced })) }
     if s.cfg.updates && s.now - s.cfg.looked > 86400 && !has_flag("--headless-render") {
@@ -481,7 +492,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
     let minute: i64 = 0
     let tick: u64 = 0
     let shot = has_flag("--headless-render")
-    let r = Reel { sky: Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8), start: std.perf.now_ns(), shot, exe: exe.clone() }
+    let r = Reel { sky: Vec.filled<u8>(bloodlive.fx.SKY_W * bloodlive.fx.SKY_H * 4, 0u8), start: std.perf.now_ns(), shot, exe: exe.clone(), clip: sample_clip(exe) }
     let releases = flag("--releases") ?? ""
     let tracing = has_flag("--trace")
     let upkeep = Upkeep { shared: tally(s) }
@@ -546,7 +557,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                     }
                     .Stop => p.stop()
                     .Seek { at } => p.seek(at)
-                    .Dress => { p.dress(s.cfg); for sc in mut r.screens { sc.p.dress(s.cfg) } }
+                    .Dress => { p.dress(s.cfg); for sc in mut r.screens { sc.p.dress(s.cfg) }; for one in mut r.samples { one.dress(s.cfg) } }
                     .Float { on } => float(mut sh, mut s, mut r, on)
                     .Carry => bloodlive.native.carry()
                     .Pause { on } => p.pause(on)
@@ -759,7 +770,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
             let r = (w.scroll_of(page.child("demand").child("main").child(bloodlive.view.posters_key(s))) / tall_row).to_u64()
             if r != s.demand_row { s.demand_row = r; w.invalidate() }
         } else if s.page == .Guide {
-            let r = (w.scroll_of(page.child("guide").child("body").child("lanes")) / bloodlive.view.LANE_H).to_u64()
+            let r = (w.scroll_of(page.child("guide").child("in").child("body").child(bloodlive.view.guide_key(s.guide_shelf))) / bloodlive.view.LANE_H).to_u64()
             if r != s.guide_row { s.guide_row = r; w.invalidate() }
         }
 

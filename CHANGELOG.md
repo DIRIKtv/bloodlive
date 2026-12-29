@@ -4,6 +4,28 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- **A category filter in the guide.** The button above the channels shows one category, your favorites or recent channels.
+- **See what the picture settings do.** Settings has a Picture page with a sample you can drag a line across, the original on one side and your picture on the other. In the player, press X to do the same on what you are watching.
+- Picture settings: three strengths of sharpening, a noise filter, brightness, contrast, color, gamma, deinterlacing, and the picture shape to start with.
+- Playback settings: how far a jump goes, how much to buffer, whether to reconnect, whether to continue where you left off and whether to play the next episode.
+- Sound settings: the output device, extra volume, stereo or mono, and a preferred language.
+- Subtitle settings: turn them on by themselves, and a preferred language.
+- Control settings: how long the controls stay on screen, and the mouse wheel for volume.
+
+### Changed
+
+- **A new logo:** a drop cut by one groove, with a play arrow inside.
+
+### Fixed
+
+- Sharpening did nothing on 1080p channels. It now works up to 1080p.
+- Category names keep the letters your provider uses, so "NCAAW" no longer turns into "Ncaaw".
+- mpv's own bar no longer appears over the picture when you move through a video.
+
 ## [0.3.1] - 2026-12-27
 
 ### Fixed
@@ -88,6 +110,7 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.4.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.4.0
 [0.3.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.1
 [0.3.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.0
 [0.2.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.2.1

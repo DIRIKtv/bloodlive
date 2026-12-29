@@ -17,3 +17,5 @@ your own build by replacing the file.
 
 The interface follows the look of [React Bits](https://reactbits.dev). Its effects were written again
 from scratch in Blood; no React Bits code is included. The Blood theme follows [blood-lang.org](https://blood-lang.org) in the same way.
+
+The logo's idea and the photo in `sample.mp4`, which the Picture settings show, were made with ChatGPT.

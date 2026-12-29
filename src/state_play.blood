@@ -26,9 +26,43 @@ pub fn State.sort_out(mut s: State) {
 /// Channels with a guide: favourites first, and none from hidden categories.
 pub fn State.sort_guided(mut s: State) {
     s.guided.clear()
+    s.guide_counts.clear()
+    for _g in 0..s.lib.groups.len() { s.guide_counts.push(0) }
     let seen: Map<u64, bool> = Map.new()
     for ix in s.favorites { if ix < s.lanes.len() && s.lanes[ix].is_some() { s.guided.push(ix); seen.insert(ix, true) } }
     for ix in 0..s.lanes.len() { if s.lanes[ix].is_some() && !seen.contains(ix) && !s.is_hidden(ix) { s.guided.push(ix) } }
+    for ix in s.guided { let g = s.lib.channels[ix].group; if g < s.guide_counts.len() { s.guide_counts[g] += 1 } }
+    s.fill_guide()
+}
+
+/// Lists the guide's channels: all of them, or one category's.
+pub fn State.fill_guide(mut s: State) {
+    // A category that was hidden, or is no longer in the list, cannot stay picked.
+    if s.guide_shelf is .Group(g) { if g >= s.guide_counts.len() || (s.guide_counts[g] == 0 && s.guided.len() > 0) { s.guide_shelf = .All } }
+    s.guide_shown.clear()
+    match s.guide_shelf {
+        .All => for ix in s.guided { s.guide_shown.push(ix) }
+        .Favorites => for ix in s.favorites { if ix < s.lanes.len() && s.lanes[ix].is_some() { s.guide_shown.push(ix) } }
+        .Recents => for ix in s.recents { if ix < s.lanes.len() && s.lanes[ix].is_some() { s.guide_shown.push(ix) } }
+        .Group(g) => for ix in s.guided { if s.lib.channels[ix].group == g { s.guide_shown.push(ix) } }
+    }
+}
+
+/// How many of `list` have something in the guide.
+pub fn State.with_guide(s: State, list: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for ix in list { if ix < s.lanes.len() && s.lanes[ix].is_some() { n += 1 } }
+    n
+}
+
+/// What the guide is showing, for the button that changes it.
+pub fn State.guide_name(s: State) -> str {
+    match s.guide_shelf {
+        .All => "All channels"
+        .Favorites => "Favorites"
+        .Recents => "Recent"
+        .Group(g) => if g < s.lib.groups.len() { s.lib.groups[g].name.clone() } else { "" }
+    }
 }
 
 priv fn State.hide(mut s: State, kind: u64, g: Option<u64>, on: Option<bool>) {
@@ -173,7 +207,7 @@ pub fn State.start_clip(mut s: State, move c: Clip) {
 /// Where the clip being opened should start.
 pub fn State.clip_start(s: State) -> i64 {
     let .Some(c) = s.clip else { return 0 }
-    if c.kind == .Past { 0 } else { s.seen.resume(seen_kind(c.kind), c.source, c.id) }
+    if c.kind == .Past || !s.cfg.pick_up { 0 } else { s.seen.resume(seen_kind(c.kind), c.source, c.id) }
 }
 
 pub fn seen_kind(k: Kind) -> str { match k { .Film => "film", .Episode => "episode", _ => "file" } }
@@ -420,9 +454,12 @@ pub fn State.glows(s: State) -> bool { s.cfg.ambient && s.full && !s.float && s.
 
 /// Where the main picture goes in a window of `w` by `h`. With the glow on it is given only the room
 /// it fills, and otherwise the black bars are part of it.
-pub fn State.picture(s: State, w: f32, h: f32) -> ui.Rect {
+pub fn State.picture(s: State, w: f32, h: f32) -> ui.Rect { if s.glows() { s.fitted(w, h) } else { ui.Rect { x: 0.0, y: 0.0, w, h } } }
+
+/// The part of a window of `w` by `h` that the picture itself fills.
+pub fn State.fitted(s: State, w: f32, h: f32) -> ui.Rect {
     let all = ui.Rect { x: 0.0, y: 0.0, w, h }
-    if !s.glows() || s.video_w == 0 || s.video_h == 0 || h < 1.0 { return all }
+    if s.aspect == 3 || s.video_w == 0 || s.video_h == 0 || h < 1.0 { return all }
     let shape = match s.aspect { 1 => 16.0 / 9.0, 2 => 4.0 / 3.0, _ => s.video_w.to_f32() / s.video_h.to_f32() }
     let fw = std.num.min(std.f32.round(h * shape), w)
     let fh = std.num.min(std.f32.round(w / shape), h)
@@ -599,6 +636,9 @@ pub fn State.knob(s: State, k: Knob) -> u64 {
         .Tidy => on(c.tidy), .Level => on(c.level), .Smooth => on(c.smooth), .Sharpen => c.sharpen, .Ambient => on(c.ambient), .Rewind => c.rewind, .Days => c.guide_days
         .SubSize => c.sub_size, .SubInk => c.sub_ink, .SubLift => c.sub_lift, .SubPlate => on(c.sub_plate), .Lead => c.lead, .Trail => c.trail
         .Resume => on(c.resume), .Startup => on(c.startup), .Updates => on(c.updates), .Remind => on(c.remind), .Guard => on(c.guard), .Software => on(c.software)
+        .Denoise => c.denoise, .Deint => c.deint, .Bright => c.bright, .Contrast => c.contrast, .Color => c.color, .Gamma => c.gamma, .Shape => c.shape
+        .Buffer => c.buffer, .JumpBy => c.jump, .Boost => c.boost, .Speakers => c.speakers, .Talk => c.talk, .SubTalk => c.sub_talk, .SubAuto => on(c.sub_auto)
+        .NextOne => on(c.next), .PickUp => on(c.pick_up), .Reopen => on(c.reopen), .Hide => c.hide, .Wheel => on(c.wheel)
     }
 }
 
@@ -629,9 +669,51 @@ priv fn State.turn(mut s: State, k: Knob, v: u64) {
         .Remind => s.cfg.remind = on
         .Guard => s.cfg.guard = on
         .Software => s.cfg.software = on
+        .Denoise => s.cfg.denoise = v
+        .Deint => s.cfg.deint = v
+        .Bright => s.cfg.bright = std.num.min(v, 100)
+        .Contrast => s.cfg.contrast = std.num.min(v, 100)
+        .Color => s.cfg.color = std.num.min(v, 100)
+        .Gamma => s.cfg.gamma = std.num.min(v, 100)
+        .Shape => { s.cfg.shape = v; s.take_shape(v) }
+        .Buffer => { s.cfg.buffer = v; if s.on_air() { s.say("This takes effect on the next thing you open.") } }
+        .JumpBy => s.cfg.jump = v
+        .Boost => s.cfg.boost = v
+        .Speakers => s.cfg.speakers = v
+        .Talk => s.cfg.talk = v
+        .SubTalk => s.cfg.sub_talk = v
+        .SubAuto => s.cfg.sub_auto = on
+        .NextOne => s.cfg.next = on
+        .PickUp => s.cfg.pick_up = on
+        .Reopen => s.cfg.reopen = on
+        .Hide => s.cfg.hide = v
+        .Wheel => s.cfg.wheel = on
     }
     s.todo.push(.Dress)
     s.todo.push(.Save)
+}
+
+/// Gives the picture shape `a`, an index into `ASPECTS`.
+pub fn State.take_shape(mut s: State, a: u64) {
+    s.aspect = a
+    s.todo.push(.Set { name: "video-aspect-override", value: match a { 1 => "16:9", 2 => "4:3", _ => "-1" } })
+    s.todo.push(.Set { name: "panscan", value: if a == 3 { "1.0" } else { "0.0" } })
+}
+
+/// The share of the picture to leave as it came when the line stands at `x` of a box shaped `box`,
+/// which may cut off the sides of a picture shaped `whole`.
+pub fn share(x: f32, box: f32, whole: f32) -> f32 {
+    let seen = if whole > box && whole > 0.0 { box / whole } else { 1.0 }
+    std.num.clamp(0.5 + (x - 0.5) * seen, 0.01, 0.99)
+}
+
+/// Where the main picture is split for comparing, or 0.
+pub fn State.raw(s: State) -> f32 {
+    if !s.comparing || !s.full || s.video_h == 0 { return 0.0 }
+    let whole = s.video_w.to_f32() / s.video_h.to_f32()
+    let x = if s.aspect == 3 { share(s.split, s.w / std.num.max(s.h, 1.0), whole) } else { s.split }
+    // A new split means new filters, so the line moves in small steps.
+    std.f32.round(std.num.clamp(x, 0.01, 0.99) * 200.0) / 200.0
 }
 
 // --- Messages ---
@@ -667,7 +749,7 @@ pub fn State.act(mut s: State, move msg: Msg) {
         .Speed(k) => { s.menu = .None; s.slow_until = 0.0; s.pace(k) }
         .Replay(slow) => if s.can_seek() {
             let here = s.reach.pos
-            s.seek(here - JUMP.to_f64())
+            s.seek(here - s.cfg.jump.to_f64())
             s.unpause()
             if slow { s.pace(1); s.slow_until = here; s.slow_on = false } else if s.speed != SPEED_1 { s.slow_until = 0.0; s.pace(SPEED_1) }
         }
@@ -677,6 +759,36 @@ pub fn State.act(mut s: State, move msg: Msg) {
             let v = std.num.clamp(ms, -2000, 2000)
             s.cfg.set_delay(url, v)
             s.todo.push(.Set { name: "audio-delay", value: bloodlive.player.seconds(v) })
+            s.todo.push(.Save)
+        }
+        .GuideMenu => s.guide_menu = !s.guide_menu
+        .GuidePick(shelf) => {
+            s.guide_menu = false
+            s.guide_shelf = shelf
+            s.guide_row = 0
+            s.hot = ui.Rect.zero()
+            s.fill_guide()
+        }
+        .Compare => {
+            s.comparing = !s.comparing
+            s.split = 0.5
+            // Pausing would hold the old picture, so nothing would seem to change.
+            if s.comparing { s.unpause() }
+        }
+        .Split(x) => s.split = std.num.clamp(x, 0.02, 0.98)
+        .PlainPicture => {
+            for k in [Knob.Sharpen, .Denoise, .Deint, .Shape] { s.turn(k, 0) }
+            for k in [Knob.Bright, .Contrast, .Color, .Gamma] { s.turn(k, 50) }
+            s.say("The picture is back to how it came.")
+        }
+        .Outlet(by) => {
+            // Place 0 is the system's own choice.
+            let at: i64 = 0
+            for i in 0..s.outlets.len() { if s.outlets[i].id == s.cfg.device { at = i.to_i64() + 1 } }
+            let n = s.outlets.len().to_i64() + 1
+            let to = ((at + by + n) % n).to_u64()
+            s.cfg.device = if to == 0 { "" } else { s.outlets[to - 1].id.clone() }
+            s.todo.push(.Dress)
             s.todo.push(.Save)
         }
         .Carry => s.todo.push(.Carry)

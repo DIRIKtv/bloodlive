@@ -7,7 +7,7 @@ bin="$HOME/.local/bin/bloodlive"
 entry="$data/applications/bloodlive.desktop"
 icon="$data/icons/hicolor/512x512/apps/bloodlive.png"
 if [ "${1:-}" = "--remove" ]; then
-    rm -f "$bin" "$entry" "$icon" "$app/bloodlive" "$app"/fonts/*.ttf "$app"/fonts/OFL*.txt
+    rm -f "$bin" "$entry" "$icon" "$app/bloodlive" "$app/sample.mp4" "$app"/fonts/*.ttf "$app"/fonts/OFL*.txt
     rmdir "$app/fonts" "$app" 2>/dev/null || true
     echo "BloodLive was removed."
     exit 0
@@ -15,6 +15,7 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$app/fonts" "$HOME/.local/bin" "$data/applications" "$(dirname "$icon")"
 cp "$here/bloodlive" "$app/bloodlive"
+cp "$here/sample.mp4" "$app/sample.mp4"
 cp "$here"/fonts/* "$app/fonts/"
 cp "$here/bloodlive.png" "$icon"
 ln -sf "$app/bloodlive" "$bin"

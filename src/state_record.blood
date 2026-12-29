@@ -159,5 +159,5 @@ pub fn State.keep_time(mut s: State) {
 /// The player came to the end of a film, an episode or a recording.
 pub fn State.over(mut s: State) {
     s.note_seen()
-    if s.episode_after(1).is_some() { s.next_at = s.t + 8.0 }
+    if s.cfg.next && s.episode_after(1).is_some() { s.next_at = s.t + 8.0 }
 }

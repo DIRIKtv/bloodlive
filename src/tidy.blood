@@ -112,27 +112,15 @@ pub fn tidy(raw: str) -> Name {
     Name { name, tag: match best { 4 => "4K", 3 => "FHD", 2 => "HD", 1 => "SD", _ => "" } }
 }
 
-/// A category such as "US| NEWS ✪" as "US News". The country stays, since lists have one of each.
+/// A category such as "US| NCAAM ✪" as "US NCAAM". Its letters stay as the provider wrote them, and
+/// so does the country, since lists have one of each.
 pub fn category(raw: str) -> str {
-    let s = plain(raw)
-    let shouted = bloodlive.text.upper(s) == s
     let out: str = ""
-    for part in s.replace("|", " ").split(" ") {
+    for part in plain(raw).replace("|", " ").split(" ") {
         let word = part.trim_bytes({ b => b == '[' || b == ']' || b == ':' || b == '-' })
         if word.is_empty() { continue }
         if !out.is_empty() { out.push(" ") }
-        let small = word == "AND" || word == "THE" || word == "OF" || word == "FOR" || word == "IN"
-        // Short words in capitals are names of countries and the like.
-        if shouted && small && out.len() > 0 { out.push(bloodlive.text.lower(word)) }
-        else if shouted && word.len() > 3 {
-            let first = true
-            for c in word.chars() {
-                let one: str = ""
-                bloodlive.text.push_char(mut one, c)
-                out.push(if first { one } else { bloodlive.text.lower(one) })
-                first = false
-            }
-        } else { out.push(word) }
+        out.push(word)
     }
     if out.is_empty() { raw.trim() } else { out }
 }

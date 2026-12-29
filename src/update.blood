@@ -171,6 +171,6 @@ pub fn sweep(exe: str) needs { std.sys.Fs } {
 }
 
 priv fn ends_old(name: str) -> bool {
-    for end in ["BloodLive.exe.old", "bloodlive.old", "libmpv-2.dll.old", ".ttf.old", "OFL.txt.old", "LICENSE.old", "THIRD-PARTY.md.old", "install.sh.old", "bloodlive.png.old", "bloodlive.desktop.old"] { if name.ends_with(end) { return true } }
+    for end in ["BloodLive.exe.old", "bloodlive.old", "libmpv-2.dll.old", "sample.mp4.old", ".ttf.old", "OFL.txt.old", "LICENSE.old", "THIRD-PARTY.md.old", "install.sh.old", "bloodlive.png.old", "bloodlive.desktop.old"] { if name.ends_with(end) { return true } }
     name.starts_with("OFL") && name.ends_with(".old")
 }

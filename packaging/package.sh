@@ -19,14 +19,14 @@ MINGW*|MSYS*|CYGWIN*)
     cp "$MPV_DLL" "dist/$name/libmpv-2.dll"
     mkdir "dist/$name/fonts"
     cp assets/fonts/* "dist/$name/fonts/"
-    cp LICENSE THIRD-PARTY.md "dist/$name/"
+    cp LICENSE THIRD-PARTY.md assets/sample.mp4 "dist/$name/"
     (cd dist && 7z a -tzip -mx=9 -bso0 "$name.zip" "$name")
     ;;
 Linux)
     name="BloodLive-$version-linux-x86_64"
     blood build -o build/bloodlive
     stage "$name"
-    cp build/bloodlive packaging/install.sh packaging/bloodlive.desktop assets/icon/bloodlive.png LICENSE THIRD-PARTY.md "dist/$name/"
+    cp build/bloodlive packaging/install.sh packaging/bloodlive.desktop assets/icon/bloodlive.png assets/sample.mp4 LICENSE THIRD-PARTY.md "dist/$name/"
     mkdir "dist/$name/fonts"
     cp assets/fonts/* "dist/$name/fonts/"
     tar -C dist -czf "dist/$name.tar.gz" "$name"
@@ -38,7 +38,7 @@ Darwin)
     app="dist/$name/BloodLive.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources/fonts"
     cp build/bloodlive "$app/MacOS/bloodlive"
-    cp assets/icon/bloodlive.icns "$app/Resources/"
+    cp assets/icon/bloodlive.icns assets/sample.mp4 "$app/Resources/"
     cp assets/fonts/* "$app/Resources/fonts/"
     sed "s/@VERSION@/$version/g" packaging/Info.plist > "$app/Info.plist"
     cp LICENSE THIRD-PARTY.md "$app/Resources/"

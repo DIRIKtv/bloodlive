@@ -6,7 +6,7 @@ namespace bloodlive.icon
 pub enum Icon {
     Home, Tv, Guide, Sliders, Search, Heart, HeartFull, Play, Pause, Prev, Next, Volume, Muted, Expand, Shrink
     Close, Plus, Check, Left, Right, Refresh, Trash, List, Captions, Audio, Ratio, Folder, Link, User, Alert, Clock, Pip, Pencil
-    Rec, Back, Ahead, Grid, Film, Eye, EyeOff, Square, Pulse, Down, Gauge
+    Rec, Back, Ahead, Grid, Film, Eye, EyeOff, Square, Pulse, Down, Gauge, Below
 }
 
 /// Pen: grid scale and stroke.
@@ -128,6 +128,10 @@ pub fn paint(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color) {
             l(mut c, p, 7.0, 10.5, 12.0, 15.5)
             l(mut c, p, 17.0, 10.5, 12.0, 15.5)
             l(mut c, p, 4.0, 20.5, 20.0, 20.5)
+        }
+        .Below => {
+            l(mut c, p, 5.5, 9.0, 12.0, 15.5)
+            l(mut c, p, 12.0, 15.5, 18.5, 9.0)
         }
         .Gauge => {
             arc(mut c, p, 12.0, 14.0, 9.0, 2.75, 6.68)

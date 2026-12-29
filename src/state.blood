@@ -73,6 +73,8 @@ pub struct Ask { pub title: str, pub body: str, pub yes: str }
 pub enum Knob {
     Tidy, Level, Smooth, Sharpen, Ambient, Rewind, Days, SubSize, SubInk, SubLift, SubPlate, Lead, Trail
     Resume, Startup, Updates, Remind, Guard, Software
+    Denoise, Deint, Bright, Contrast, Color, Gamma, Shape, Buffer, JumpBy, Boost, Speakers, Talk, SubTalk, SubAuto
+    NextOne, PickUp, Reopen, Hide, Wheel
 }
 
 pub enum Msg {
@@ -131,6 +133,14 @@ pub enum Msg {
     /// Goes back a few seconds, at half speed when true.
     Replay(bool)
     Delay(i64)
+    /// The picture as it came beside the picture as it is shown, and where the line between them is.
+    Compare
+    Split(f32)
+    PlainPicture
+    /// The sound output this many places on.
+    Outlet(i64)
+    GuideMenu
+    GuidePick(Shelf)
     Float
     Carry
     Stats
@@ -231,6 +241,12 @@ pub struct State {
     pub recents: Vec<u64> = []
     /// Channels with something in the guide, favourites first.
     pub guided: Vec<u64> = []
+    /// The part of them the guide shows, how many each category has, and whether the list of
+    /// categories is open.
+    pub guide_shown: Vec<u64> = []
+    pub guide_shelf: Shelf = .All
+    pub guide_counts: Vec<u64> = []
+    pub guide_menu: bool = false
     /// Groups by size, largest first.
     pub top: Vec<u64> = []
 
@@ -353,6 +369,12 @@ pub struct State {
     pub volume: u64 = 80
     pub muted: bool = false
     pub aspect: u64 = 0
+    pub comparing: bool = false
+    /// Where the line is, as a share of the picture's width.
+    pub split: f32 = 0.5
+    /// The picture in Settings that shows what the filters do.
+    pub sample: ui.ImageId = ui.ImageId.none()
+    pub outlets: Vec<bloodlive.player.Outlet> = []
     pub menu: Menu = .None
     pub panel: bool = false
     pub fullscreen: bool = false
@@ -372,12 +394,12 @@ pub struct State {
 }
 
 pub const FREE_LIST: str = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
-pub const VERSION: str = "0.3.1"
+pub const VERSION: str = "0.4.0"
 pub const ASPECTS: [str; 4] = ["Fit", "16:9", "4:3", "Fill"]
 pub const SPEEDS: [str; 5] = ["0.25", "0.5", "1", "1.5", "2"]
 pub const SPEED_1: u64 = 2
-/// Seconds a jump and an instant replay go.
-pub const JUMP: i64 = 15
+/// The tab of Settings with the picture on it.
+pub const PICTURE_TAB: u64 = 3
 
 pub fn State.skin(s: State) -> bloodlive.theme.Skin { bloodlive.theme.skin(s.cfg.theme) }
 
@@ -385,8 +407,11 @@ pub fn State.skin(s: State) -> bloodlive.theme.Skin { bloodlive.theme.skin(s.cfg
 pub fn State.age(s: State) -> f32 { if s.cfg.calm { 99.0 } else { (s.t - s.since).to_f32() } }
 
 pub fn State.controls(s: State) -> bool {
-    s.phase != .Playing || s.paused || s.panel || s.menu != .None || s.t - s.stirred < (if s.float { 1.6 } else { 2.8 })
+    s.phase != .Playing || s.paused || s.panel || s.menu != .None || s.t - s.stirred < s.linger()
 }
+
+/// Seconds the controls stay after the last move.
+pub fn State.linger(s: State) -> f64 { if s.float { 1.6 } else { std.num.max(s.cfg.hide, 1).to_f64() - 0.2 } }
 
 /// Whether anything is on the screen, live or not.
 pub fn State.on_air(s: State) -> bool { s.current.is_some() || s.clip.is_some() }
@@ -435,6 +460,7 @@ pub fn State.sort_shelves(mut s: State) {
     for u in s.cfg.favorites { if s.by_url.lookup(u) is .Some(ix) { s.favorites.push(ix) } }
     for u in s.cfg.recents { if s.by_url.lookup(u) is .Some(ix) { s.recents.push(ix) } }
     if s.shelf == .Favorites || s.shelf == .Recents { s.fill() }
+    if s.guide_shelf == .Favorites || s.guide_shelf == .Recents { s.fill_guide() }
 }
 
 /// Lists the channels of the chosen shelf.
@@ -452,6 +478,8 @@ pub fn State.take_library(mut s: State, move lib: bloodlive.m3u.Library) {
     // The channel on screen may have moved; find it again by address.
     let was: str = ""
     if s.current is .Some(ix) { if ix < s.lib.channels.len() { was = s.lib.channels[ix].url.clone() } }
+    // So may the category the guide is on.
+    let kept: Option<str> = if s.guide_shelf is .Group(g) { if g < s.lib.groups.len() { .Some(s.lib.groups[g].key()) } else { .None } } else { .None }
     let tile_urls: Vec<str> = []
     for t in s.tiles { tile_urls.push(t.url.clone()) }
     s.lib = move lib
@@ -466,6 +494,11 @@ pub fn State.take_library(mut s: State, move lib: bloodlive.m3u.Library) {
     s.guide = bloodlive.epg.Guide {}
     s.lanes.clear()
     s.guided.clear()
+    s.guide_shown.clear()
+    if s.guide_shelf is .Group(_) {
+        s.guide_shelf = .All
+        if kept is .Some(k) { for g in 0..s.lib.groups.len() { if s.lib.groups[g].key() == k { s.guide_shelf = .Group(g) } } }
+    }
     s.shelf = .All
     s.loading = false
     s.since = s.t
@@ -508,6 +541,7 @@ pub fn State.fresh_picture(mut s: State) {
     s.finding = false
     s.sheet = .None
     s.menu = .None
+    s.comparing = false
     s.tuned = s.t
     s.stirred = s.t
     s.quality = ""
@@ -592,6 +626,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.removing = 0
             s.erasing = ""
             s.editing = false
+            s.guide_menu = false
             s.sheet = .None
             if p == .Welcome { s.form = Form {} }
             if p == .Guide { s.guide_from = s.now - s.now % 1800 - 1800; s.guide_row = 0 }
@@ -630,6 +665,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.panel = false
             s.adding = false
             s.menu = .None
+            s.comparing = false
             s.hot = ui.Rect.zero()
             s.close_tiles()
             if s.fullscreen { s.fullscreen = false; cmds.fullscreen() }
@@ -685,6 +721,8 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if s.finding { s.finding = false }
             else if s.notes { s.notes = false }
             else if s.sheet != .None { s.sheet = .None }
+            else if s.guide_menu && !s.full { s.guide_menu = false }
+            else if s.comparing && s.full { s.comparing = false }
             else if s.menu != .None { s.menu = .None }
             else if s.panel { s.panel = false; s.adding = false }
             else if s.editing { s.editing = false }
@@ -702,10 +740,8 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.menu = .None
         }
         .Aspect(a) => {
-            s.aspect = a
-            s.menu = .None
-            s.todo.push(.Set { name: "video-aspect-override", value: match a { 1 => "16:9", 2 => "4:3", _ => "-1" } })
-            s.todo.push(.Set { name: "panscan", value: if a == 3 { "1.0" } else { "0.0" } })
+            s.take_shape(a)
+            if !s.comparing { s.menu = .None }
         }
         .Retry => s.again()
         .Find => if s.lib.channels.len() > 0 && !s.float {
