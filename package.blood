@@ -1,7 +1,7 @@
 /// BloodLive: a native IPTV player.
 Package {
     name: "bloodlive"
-    version: "0.5.0"
+    version: "0.5.1"
     toolchain: "0.0.26"
     entry: "bloodlive.main"
     src: "src"

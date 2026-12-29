@@ -4,6 +4,18 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-28
+
+### Fixed
+
+- **Every channel after the first stayed black** when the noise filter, brightness, contrast, color or gamma was changed, until the app was started again. The Windows download's copy of mpv has no such filters and refused to show a picture with them.
+- **The noise filter, brightness, contrast, color and gamma work on Windows.** They did nothing there until now. All systems use the same new filters.
+- A picture filter that cannot be used no longer takes the picture with it.
+
+### Changed
+
+- The downloads include the license texts of mpv, FFmpeg, Blood and wgpu-native.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added
@@ -131,6 +143,7 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.5.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.5.1
 [0.5.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.5.0
 [0.4.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.4.0
 [0.3.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.1

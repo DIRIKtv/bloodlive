@@ -32,19 +32,22 @@ pub fn Look.plain(k: Look) -> bool { k.sharpen == 0 && k.denoise == 0 && k.brigh
 /// Thousandths as ffmpeg writes numbers.
 priv fn dec(x: f32) -> str { seconds((x * 1000.0 + if x < 0.0 { -0.5 } else { 0.5 }).to_i64()) }
 
-/// The filters for a picture `h` lines tall, or "" for none.
+/// The filters for a picture `h` lines tall, or "" for none. Only ones that every libmpv has: builds
+/// under the LGPL, such as the one in the Windows download, come without `eq` and `hqdn3d`.
 pub fn filters(k: Look, h: u64) -> str {
     let list: Vec<str> = []
     // Above full HD there is detail enough, and these would cost too much.
     if h <= 1200 {
-        if k.denoise > 0 { list.push(if k.denoise == 1 { "hqdn3d=2:1.5:3:2.5" } else { "hqdn3d=5:4:8:6" }) }
+        if k.denoise > 0 { list.push(if k.denoise == 1 { calm("0.04", "0.12", 5) } else { "${calm("0.07", "0.24", 7)},bilateral=sigmaS=1.2:sigmaR=0.04:planes=1" }) }
         // A larger picture shows a wider edge at the same size on the screen.
         let reach = if h < 720 { "5:5" } else { "7:7" }
         if k.sharpen > 0 { list.push("unsharp=$reach:${match k.sharpen { 1 => "0.6", 2 => "1.2", _ => "2.0" }}:3:3:0.0") }
     }
     if k.bright != 50 || k.contrast != 50 || k.color != 50 || k.gamma != 50 {
         let off: fn(u64) -> f32 = { v => (v.to_f32() - 50.0) / 50.0 }
-        list.push("eq=brightness=${dec(off(k.bright) * 0.25)}:contrast=${dec(1.0 + off(k.contrast) * 0.5)}:saturation=${dec(1.0 + off(k.color))}:gamma=${dec(std.f32.pow(2.0, off(k.gamma)))}")
+        let level = "((val-minval)/(maxval-minval)-0.5)*${dec(1.0 + off(k.contrast) * 0.5)}+0.5+${dec(off(k.bright) * 0.25)}"
+        let tint = "'(val-(minval+maxval)/2)*${dec(1.0 + off(k.color))}+(minval+maxval)/2'"
+        list.push("lutyuv=y='minval+(maxval-minval)*pow(max(0,$level),${dec(std.f32.pow(2.0, 0.0 - off(k.gamma)))})':u=$tint:v=$tint")
     }
     if list.is_empty() { return "" }
     let chain: str = ""
@@ -53,6 +56,10 @@ pub fn filters(k: Look, h: u64) -> str {
     let cut = if k.crop > 0.0 { "crop=w='min(iw,ih*${dec(k.crop)}/sar)':h='min(ih,iw*sar/${dec(k.crop)})'," } else { "" }
     "lavfi=[${cut}split[o][f];[f]$chain[s];[o][s]vstack]"
 }
+
+/// Averages each spot over `frames` pictures where it differs by less than `one` from the next and by
+/// less than `all` over all of them, so what moves stays sharp.
+priv fn calm(one: str, all: str, frames: u64) -> str { "atadenoise=0a=$one:0b=$all:1a=$one:1b=$all:2a=$one:2b=$all:s=$frames" }
 
 /// Languages a viewer can prefer, and what streams call them.
 pub const TONGUES: [str; 19] = ["Any", "English", "Spanish", "French", "German", "Italian", "Portuguese", "Dutch", "Polish", "Turkish", "Arabic", "Russian", "Greek", "Romanian", "Swedish", "Hindi", "Chinese", "Japanese", "Korean"]
@@ -286,6 +293,10 @@ priv fn Player.load(mut p: Player) needs { bloodlive.native.Sys } {
     p.set("pause", "no")
     p.set("speed", "1")
     p.set("aid", "auto")
+    p.set("vid", "auto")
+    // A stream that starts with filters it cannot have gets no picture at all. One that already plays
+    // goes on without them, so they are put in once it does.
+    if !p.sharp.is_empty() { p.set("vf", ""); p.sharp = ""; p.unstack() }
     p.set("sid", if p.subs && p.role == .Main { "auto" } else { "no" })
     // A reserve is time a live stream is behind, so it is only as large as the viewer asks for.
     p.set("cache-pause-initial", if p.buffer == 2 { "yes" } else { "no" })
@@ -416,12 +427,19 @@ priv fn Player.hone(mut p: Player) needs { bloodlive.native.Sys } {
     p.set("vf", want)
     let stacks = want.contains("vstack")
     p.sharp = want
-    if stacks != p.stacked {
-        p.stacked = !p.stacked
+    if !stacks { p.unstack() } else if !p.stacked {
+        p.stacked = true
         // Subtitles would lie across the seam. Both pictures fill what they are drawn into.
-        p.set("sub-visibility", if p.stacked { "no" } else { "yes" })
-        if p.stacked { p.set("keepaspect", "no") }
+        p.set("sub-visibility", "no")
+        p.set("keepaspect", "no")
     }
+}
+
+/// Frames hold one picture again. Its shape is put right by `draw`, with the first such frame.
+priv fn Player.unstack(mut p: Player) needs { bloodlive.native.Sys } {
+    if !p.stacked { return }
+    p.stacked = false
+    p.set("sub-visibility", "yes")
 }
 
 pub fn Player.pause(mut p: Player, on: bool) needs { bloodlive.native.Sys } {

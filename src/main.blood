@@ -56,6 +56,13 @@ priv fn pose(mut s: State, name: str) {
         "categories" => { s.go(.Guide); s.guide_menu = true }
         "one" => { s.go(.Guide); s.act(.GuidePick(.Group(1))) }
         "look" | "playback" | "controls" | "picture" | "subtitles" | "recording" | "app" => { s.tab = match name { "look" => 1, "playback" => 2, "controls" => PLAYER_TAB, "picture" => PICTURE_TAB, "subtitles" => 5, "recording" => 6, _ => 7 }; if name == "controls" { s.chosen = "sub" }; s.go(.Settings) }
+        // Every picture filter at once, to see that this system's libmpv takes them.
+        "filters" => {
+            s.cfg.sharpen = 3; s.cfg.denoise = 2; s.cfg.bright = 55; s.cfg.contrast = 60; s.cfg.color = 65; s.cfg.gamma = 55
+            s.todo.push(.Dress)
+            s.tab = PICTURE_TAB
+            s.go(.Settings)
+        }
         "news" => { s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "### Added\n- One thing\n- Another thing", file: "", url: "", sums: "" }); s.notes = true }
         "update" => s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "", file: "", url: "", sums: "" })
         "limit" => { s.ask = .Some(Ask { title: "Your provider's limit is reached", body: "This login allows 2 streams at a time, and 2 are in use here or on another device. Opening one more may cut one of them off.", yes: "Open anyway" }) }
@@ -791,7 +798,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if shot && !hide { w.invalidate() }
         if hide { let _ = w.step_host_with(s, mut sh, bloodlive.view.draw) } else { show(mut sh, mut w, s, moved, mut r) }
     }
-    if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}") } else {
+    if shot { std.sys.Stdio.eprintln("playing: ${if s.quality.is_empty() { "nothing" } else { s.quality.clone() }}, filters: ${if s.sample_before.is_none() { "none" } else { "in place" }}") } else {
         s.note_seen()
         if s.float { s.cfg.small = bloodlive.native.where_is() }
         if !s.cfg.sync_dir.is_empty() && s.ask.is_none() && tally(s) != upkeep.shared {

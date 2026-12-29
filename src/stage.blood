@@ -111,7 +111,8 @@ fn pixels_for(w: f32, h: f32, scale: f32, most: f32 = 2560.0) -> (u64, u64) {
 
 /// Takes in what the main player reports.
 fn follow(mut w: ui.Scene<Msg>, mut s: State, mut p: bloodlive.player.Player, mut r: Reel) needs { bloodlive.native.Sys } {
-    if p.poll() { w.invalidate() }
+    // A picture that just started waits for its filters.
+    if p.poll() { w.invalidate(); r.slow_at = -1.0 }
     if s.t - r.slow_at > 0.4 {
         r.slow_at = s.t
         p.measure()

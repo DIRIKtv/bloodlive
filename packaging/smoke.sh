@@ -12,6 +12,10 @@ for few in "demand film series show" "tapes hiding playback subtitles" "recordin
     ARGS="--source Provider" sh tools/shots.sh "$exe" shots $few
     pages="$pages $few"
 done
+# A filter that libmpv does not know would cost the picture.
+sh tools/shots.sh "$exe" shots filters
+pages="$pages filters"
+grep "filters: in place" shots/filters.log || { cat shots/filters.log; echo "The picture filters did not load"; exit 1; }
 "$exe" --version || { echo "The command line did not answer"; exit 1; }
 if [ -f .demo/www/clip.ts ]; then sh tools/shots.sh "$exe" shots player; pages="$pages player"
     grep "playing: 720p" shots/player.log || { cat shots/player.log; echo "The clip did not play"; exit 1; }
