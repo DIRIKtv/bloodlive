@@ -80,13 +80,13 @@ priv fn pose(mut s: State, name: str) {
 
 /// One line a second about what plays, for finding out what went wrong: `bloodlive --trace 2> log.txt`.
 /// Addresses stay out of it, since they carry logins.
-priv fn trace(s: State, mut r: Reel) needs { std.sys.Stdio } {
+priv fn trace(s: State, mut r: Reel, ring: str) needs { std.sys.Stdio } {
     let whole: fn(f64) -> i64 = { x => (x * 10.0).to_i64() }
     let tiles: str = ""
     for sc in r.screens { tiles.push(" ${sc.p.phase}/${sc.p.video_h}") }
     let recs: str = ""
     for x in s.recs { recs.push(" ${x.bytes / 1000}KB${if x.inline { "-inline" } else { "" }}") }
-    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating} guide=${s.guide_shown.len()} raw=${(s.raw() * 1000.0).to_u64()} vol=${s.volume} cfg=${s.cfg.sharpen}${s.cfg.denoise}/${s.cfg.bright}/${s.cfg.color} dev=${s.outlets.len()} samples=${r.samples.len()}")
+    std.sys.Stdio.eprintln("t=${whole(s.t)} frames=${r.frames} gap=${r.gap.to_u64()} work=${r.work.to_u64()} rows=${s.row}/${s.demand_row}/${s.guide_row} page=${s.page} full=${s.full} float=${s.float} phase=${s.phase} pos=${whole(s.reach.pos)} from=${whole(s.reach.from)} to=${whole(s.reach.to)} lag=${whole(s.lag)} behind=${whole(s.behind())} speed=${SPEEDS[s.speed]} paused=${s.paused} size=${s.video_w}x${s.video_h} win=${s.w.to_u64()}x${s.h.to_u64()} at=${s.px.to_u64()},${s.py.to_u64()} panel=${s.panel} ear=${s.ear} tiles=[$tiles ] recs=[$recs ] streams=${s.in_use()} ask=${if s.ask is .Some(q) { q.title.clone() } else { "" }} toast=${if s.toast_until > s.t { s.toast.clone() } else { "" }} updating=${s.updating} guide=${s.guide_shown.len()} raw=${(s.raw() * 1000.0).to_u64()} vol=${s.volume} cfg=${s.cfg.sharpen}${s.cfg.denoise}/${s.cfg.bright}/${s.cfg.color} dev=${s.outlets.len()} samples=${r.samples.len()} ring=$ring")
 }
 
 /// Puts a theme's typeface in the slots the pages write with.
@@ -662,7 +662,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
         if now / 30 != minute { minute = now / 30; w.invalidate() }
         if s.t - upkeep.second > 1.0 {
             upkeep.second = s.t
-            if tracing { trace(s, mut r); r.frames = 0; r.gap = 0.0; r.work = 0.0 }
+            if tracing { trace(s, mut r, if w.focus_visible() { if w.rect_of(w.focused()) is .Some(b) { "${b.w.to_u64()}x${b.h.to_u64()}" } else { "gone" } } else { "none" }); r.frames = 0; r.gap = 0.0; r.work = 0.0 }
             s.keep_time()
             if s.recs.len() > 0 { w.invalidate() }
             let awake = (s.recs.len() > 0 || (s.on_air() && s.phase == .Playing && !s.paused), s.on_air() && s.phase == .Playing && !s.paused)
