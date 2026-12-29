@@ -3,7 +3,7 @@
 | What | Where it is used | License |
 |---|---|---|
 | [mpv / libmpv](https://mpv.io) | Plays the channels. The Windows download includes `libmpv-2.dll`; on Linux and macOS it comes from your system. | LGPL-2.1-or-later (Windows build) |
-| [Blood](https://github.com/anomalyco/blood) | The language, its standard library and its `ui`, `motion`, `image` and `xml` packages, compiled into the app. | See its [LICENSE](https://github.com/anomalyco/blood/blob/v0.0.25/LICENSE) and [notices](https://github.com/anomalyco/blood/blob/v0.0.25/THIRD-PARTY-NOTICES.md) |
+| [Blood](https://github.com/anomalyco/blood) | The language, its standard library and its `ui`, `motion`, `image` and `xml` packages, compiled into the app. | See its [LICENSE](https://github.com/anomalyco/blood/blob/v0.0.26/LICENSE) and [notices](https://github.com/anomalyco/blood/blob/v0.0.26/THIRD-PARTY-NOTICES.md) |
 | [wgpu-native](https://github.com/gfx-rs/wgpu-native) | Draws the interface on Linux, compiled into the app. | MIT or Apache-2.0 |
 | [Figtree](https://github.com/erikdkennedy/figtree) | The typeface, in `fonts/`. | SIL Open Font License 1.1, in `fonts/OFL.txt` |
 | [OpenMono](https://github.com/anomalyco/blood/tree/HEAD/site/vendor/landing-base/public/fonts) | The Blood theme's typeface, converted to TrueType by `tools/fonts.py`. | SIL Open Font License 1.1, in `fonts/OFL-OpenMono.txt` |

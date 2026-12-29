@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 env:
-  BLOOD: "0.0.25"
+  BLOOD: "0.0.26"
 
 jobs:
   windows:

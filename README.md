@@ -172,7 +172,7 @@ them where only you can read them. Set `BLOODLIVE_HOME` to keep everything in a 
 
 ## Build it yourself
 
-You need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and, for each system:
+You need [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and, for each system:
 
 - **Windows:** LLVM and the Visual Studio C++ build tools. Put `libmpv-2.dll` next to the program.
 - **Linux:** Clang 19, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) 29 with its `include` and `lib` folders copied into `/usr/local`, and the packages listed in [`build.yml`](.github/workflows/build.yml).
