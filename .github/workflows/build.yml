@@ -23,7 +23,7 @@ jobs:
     defaults:
       run: { shell: bash }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Blood
         shell: pwsh
         run: |
@@ -43,10 +43,10 @@ jobs:
       - run: MPV_DLL="$RUNNER_TEMP/mpv/libmpv-2.dll" sh packaging/package.sh
       - name: Draw every page with the packaged app
         run: sh packaging/smoke.sh dist/BloodLive-*-windows-x86_64/BloodLive.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: shots-windows, path: shots, if-no-files-found: ignore, retention-days: 7 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: package-windows, path: dist/*.zip, if-no-files-found: error, retention-days: 7 }
 
   linux:
@@ -55,7 +55,7 @@ jobs:
     env:
       WGPU_VERSION: v29.0.1.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install build tools and libraries
         run: |
           sudo apt-get update -qq
@@ -81,10 +81,10 @@ jobs:
       - run: ldd dist/BloodLive-*-linux-x86_64/bloodlive
       - name: Draw every page with the packaged app
         run: sh packaging/smoke.sh dist/BloodLive-*-linux-x86_64/bloodlive
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: shots-linux, path: shots, if-no-files-found: ignore, retention-days: 7 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: package-linux, path: dist/*.tar.gz, if-no-files-found: error, retention-days: 7 }
 
   macos:
@@ -92,7 +92,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Blood
         run: |
           curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh"
@@ -106,8 +106,8 @@ jobs:
       - run: sh packaging/package.sh
       - name: Draw every page with the packaged app
         run: sh packaging/smoke.sh dist/BloodLive-*-macos-arm64/BloodLive.app/Contents/MacOS/bloodlive
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: shots-macos, path: shots, if-no-files-found: ignore, retention-days: 7 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: package-macos, path: dist/*.zip, if-no-files-found: error, retention-days: 7 }

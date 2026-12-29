@@ -20,6 +20,7 @@ MINGW*|MSYS*|CYGWIN*)
     mkdir "dist/$name/fonts"
     cp assets/fonts/* "dist/$name/fonts/"
     cp LICENSE THIRD-PARTY.md assets/sample.mp4 "dist/$name/"
+    cp -r licenses "dist/$name/"
     (cd dist && 7z a -tzip -mx=9 -bso0 "$name.zip" "$name")
     ;;
 Linux)
@@ -27,6 +28,7 @@ Linux)
     blood build -o build/bloodlive
     stage "$name"
     cp build/bloodlive packaging/install.sh packaging/bloodlive.desktop assets/icon/bloodlive.png assets/sample.mp4 LICENSE THIRD-PARTY.md "dist/$name/"
+    cp -r licenses "dist/$name/"
     mkdir "dist/$name/fonts"
     cp assets/fonts/* "dist/$name/fonts/"
     tar -C dist -czf "dist/$name.tar.gz" "$name"
@@ -42,6 +44,7 @@ Darwin)
     cp assets/fonts/* "$app/Resources/fonts/"
     sed "s/@VERSION@/$version/g" packaging/Info.plist > "$app/Info.plist"
     cp LICENSE THIRD-PARTY.md "$app/Resources/"
+    cp -r licenses "$app/Resources/"
     codesign --force --sign - "dist/$name/BloodLive.app"
     ditto -c -k --keepParent "dist/$name/BloodLive.app" "dist/$name.zip"
     ;;

@@ -198,6 +198,12 @@ Blood is a young language and still changes between versions, so `package.blood`
 | `src/` | The app. `main.blood` is the loop, `state.blood` what is on screen and how it changes, `view*.blood` the pages, `fx.blood` the effects, `player.blood` the mpv binding, `native*.blood` what is asked of each system |
 | `tools/` | A made-up profile and provider for testing (`demo.py`, `serve.py`), page screenshots (`shots.sh`), the icon (`icon.py`) and the Blood theme's fonts (`fonts.py`) |
 | `packaging/` | Release archives and the checks run on them |
+| `licenses/` | The licenses of what comes with the app |
+
+## Problems and ideas
+
+Open an [issue](https://github.com/DIRIKtv/bloodlive/issues/new/choose), without your playlist address or
+login in it. Security problems go [here](SECURITY.md) instead.
 
 ## Releases
 
@@ -205,7 +211,7 @@ Every update is a release with notes. To make one:
 
 1. Change the version in `package.blood` and `src/state.blood`.
 2. Describe the changes in a new section of `CHANGELOG.md`.
-3. Commit, then `git tag v0.5.0` and `git push origin main v0.5.0`.
+3. Commit, then `git tag v0.5.1` and `git push origin main v0.5.1`.
 
 GitHub Actions tests and builds each system, draws every page with the packaged app, and publishes the
 release with that changelog section as its notes.

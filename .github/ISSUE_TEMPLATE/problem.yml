@@ -1,0 +1,36 @@
+name: Something does not work
+description: A crash, a black picture, a wrong guide, or anything else that is not as it should be
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never post your playlist address, stream address, username or password.** Anyone can read this page, and those addresses usually hold your login. Look over screenshots too.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you saw, and what you expected.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version of BloodLive
+      description: It is under Settings > App.
+      placeholder: 0.5.1
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, Linux, macOS]
+    validations: { required: true }
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where the channels come from
+      options: [Xtream login, M3U link, M3U file, It does not matter here]
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Settings you changed, whether every channel does it, or a screenshot.
