@@ -55,7 +55,7 @@ priv fn pose(mut s: State, name: str) {
         }
         "categories" => { s.go(.Guide); s.guide_menu = true }
         "one" => { s.go(.Guide); s.act(.GuidePick(.Group(1))) }
-        "look" | "playback" | "picture" | "subtitles" | "recording" | "app" => { s.tab = match name { "look" => 1, "playback" => 2, "picture" => PICTURE_TAB, "subtitles" => 4, "recording" => 5, _ => 6 }; s.go(.Settings) }
+        "look" | "playback" | "controls" | "picture" | "subtitles" | "recording" | "app" => { s.tab = match name { "look" => 1, "playback" => 2, "controls" => PLAYER_TAB, "picture" => PICTURE_TAB, "subtitles" => 5, "recording" => 6, _ => 7 }; if name == "controls" { s.chosen = "sub" }; s.go(.Settings) }
         "news" => { s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "### Added\n- One thing\n- Another thing", file: "", url: "", sums: "" }); s.notes = true }
         "update" => s.newest = .Some(bloodlive.update.Release { version: "9.9.9", notes: "", file: "", url: "", sums: "" })
         "limit" => { s.ask = .Some(Ask { title: "Your provider's limit is reached", body: "This login allows 2 streams at a time, and 2 are in use here or on another device. Opening one more may cut one of them off.", yes: "Open anyway" }) }
@@ -409,7 +409,7 @@ priv fn listen(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut s: State, mut p: blo
         if !sh.route_event_with(e, mut w, mut s, bloodlive.view.draw, bloodlive.on) { return false }
         // The picture is no button of its own: one as large as the screen would have its focus ring
         // drawn around the screen.
-        if e.kind == ui.engine.EV_DOWN && s.full && w.hovered().is_none() && !s.busy() {
+        if e.kind == ui.engine.EV_DOWN && s.full && w.hovered().is_none() && w.pressed().is_none() && !s.busy() {
             s.px = r.mouse_x
             s.py = r.mouse_y
             if s.on_bars() || (s.menu != .None && w.rect_of(bloodlive.view.menu_id()) is .Some(b) && b.contains(s.px, s.py)) { continue }
@@ -752,7 +752,7 @@ priv fn window(mut sh: ui.Window, exe: str, dirs: bloodlive.store.Dirs, jobs: st
                 s.stirred = s.t
                 w.invalidate()
                 s.point()
-                if e.kind == ui.engine.EV_DOWN && !s.cfg.calm { s.sparks.push(bloodlive.fx.Spark { x: s.px, y: s.py, born: s.t }) }
+                if e.kind == ui.engine.EV_DOWN && !s.cfg.calm && (s.cfg.spark == 0 || (s.cfg.spark == 1 && !s.full)) { s.sparks.push(bloodlive.fx.Spark { x: s.px, y: s.py, born: s.t }) }
             }
             if e.kind == ui.engine.EV_KEY { s.stirred = s.t }
         }

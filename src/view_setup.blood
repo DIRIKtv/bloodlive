@@ -217,15 +217,16 @@ pub fn settings(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) 
     let age = s.age()
     v.scroll("settings-${s.tab}", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 40.0 } }) { mut v =>
         v.row("wide", ui.Box { h: .Hug, justify: .Center }) { mut v => v.col("mid", ui.Box { w: bloodlive.theme.fixed(w), h: .Hug, gap: 14.0 }) { mut v =>
-            choices(sk, mut v, "tabs", ["Sources", "Look", "Playback", "Picture", "Subtitles", "Recording", "App"], [], s.tab, "tab-pill") { i => .Tab(i) }
+            choices(sk, mut v, "tabs", ["Sources", "Look", "Playback", "Player", "Picture", "Subtitles", "Recording", "App"], [], s.tab, "tab-pill") { i => .Tab(i) }
             let plate = v.style(arrive(card(sk, false), bloodlive.fx.rise(age, 1)))
             match s.tab {
                 0 => sources_tab(s, mut v, w, plate)
                 1 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => look_tab(s, mut v, w) }
                 2 => play_tab(s, mut v, w, plate)
-                3 => picture_tab(s, mut v, vp, w, plate)
-                4 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => subs_tab(s, mut v, w) }
-                5 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => record_tab(s, mut v, w) }
+                3 => player_tab(s, mut v, w, plate)
+                4 => picture_tab(s, mut v, vp, w, plate)
+                5 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => subs_tab(s, mut v, w) }
+                6 => v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => record_tab(s, mut v, w) }
                 _ => {
                     v.col("card", ui.Box { h: .Hug, style: plate }) { mut v => app_tab(s, mut v, w) }
                     bloodlive.theme.say(mut v, "ver", "BloodLive ${bloodlive.VERSION}", 13.0, bloodlive.theme.REGULAR, sk.muted)
@@ -271,6 +272,10 @@ priv fn look_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
     rule(sk, mut v, "r1")
     switch(s, mut v, .Ambient, "glow", "Ambient glow", "Lets the colors of the picture spill onto the black bars around it.", w)
     rule(sk, mut v, "r2")
+    switch(s, mut v, .NamesTwo, "two", "Long names on two lines", "For channels in the guide.", w)
+    rule(sk, mut v, "r3")
+    deed(sk, mut v, "names", "Room for names in the guide", "You can also drag the edge between names and programmes there.", w, 270.0) { mut v => slider(sk, mut v, "s", "Room for names in the guide", (s.cfg.names.to_f32() - bloodlive.NAMES_LEAST) / (bloodlive.NAMES_MOST - bloodlive.NAMES_LEAST), 260.0) { x => .Names(bloodlive.NAMES_LEAST + x * (bloodlive.NAMES_MOST - bloodlive.NAMES_LEAST), true) } }
+    rule(sk, mut v, "r4")
     toggle(sk, mut v, "calm", "Reduce motion", "Stops the backdrop, entrances and moving highlights.", s.cfg.calm, .Calm(!s.cfg.calm), w)
 }
 
@@ -335,11 +340,146 @@ priv fn play_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, plat
         rule(sk, mut v, "r3")
         tongue(sk, mut v, "talk", "Preferred language", "Picked for you when a stream has several.", .Talk, s.cfg.talk, w)
     }
-    topic(sk, mut v, "h-ctl", "Controls")
-    v.col("controls", ui.Box { h: .Hug, style: plate }) { mut v =>
-        pick(sk, mut v, "hide", "Hide the controls after", "", ["2 s", "3 s", "5 s", "10 s"], place([2, 3, 5, 10], s.cfg.hide), w) { i => .Knob(.Hide, [2u64, 3, 5, 10][i]) }
+}
+
+/// The player's bar, small, with every control where it stands. Controls are dragged about in it.
+priv fn bar_preview(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32) {
+    let sk = s.skin()
+    let c = s.cfg
+    let list = s.bar()
+    let k = bloodlive.bar.shrunk(w, s.w)
+    let tall = bloodlive.bar.SHOW_H
+    let floating = c.bar_back == 1
+    let shade = bloodlive.theme.tint(if floating { sk.card } else { 0x000000 }, if c.bar_back == 2 { 0.0 } else { c.bar_dark.to_f32() / 100.0 })
+    let low = 126.0 * k
+    v.stack("bar", ui.Box { h: bloodlive.theme.fixed(bloodlive.bar.preview_h(list, w)) }) { mut v =>
+        v.stack("show", ui.Box { h: bloodlive.theme.fixed(tall), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: bloodlive.theme.ink(0x5B6570), to: bloodlive.theme.ink(0x23282E), vertical: true }), clip_children: true }) }) { mut v =>
+            let edge = if floating { 16.0 * k } else { 0.0 }
+            let round = if floating { sk.r(20.0 * k) } else { 0.0 }
+            placed(mut v, "p0", ui.Rect { x: edge, y: edge * 0.75, w: w - edge * 2.0, h: 1.0 }) { mut v => v.rect("p", ui.Box { w: bloodlive.theme.fixed(w - edge * 2.0), h: bloodlive.theme.fixed(if floating { 62.0 * k } else { 74.0 * k }), style: v.style(ui.Style { bg: .Some(shade), radius: round }) }) }
+            let foot = tall - low - if floating { 24.0 * k } else { 0.0 }
+            placed(mut v, "p1", ui.Rect { x: edge, y: foot, w: w - edge * 2.0, h: 1.0 }) { mut v => v.rect("p", ui.Box { w: bloodlive.theme.fixed(w - edge * 2.0), h: bloodlive.theme.fixed(if floating { 134.0 * k } else { low }), style: v.style(ui.Style { bg: .Some(shade), radius: round }) }) }
+            let mid = (37.0 + if floating { 8.0 } else { 0.0 }) * k
+            placed(mut v, "back", ui.Rect { x: edge + 28.0 * k, y: mid - 11.0 * k, w: 22.0, h: 22.0 }) { mut v => bloodlive.icon.show(mut v, "i", .Left, 22.0 * k, bloodlive.theme.ink(0xFFFFFF)) }
+            placed(mut v, "words", ui.Rect { x: edge + 78.0 * k, y: mid - if c.bar_name && c.bar_show { 23.0 * k } else { 13.0 * k }, w: 300.0, h: 40.0 }) { mut v =>
+                v.col("w", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    if c.bar_name { bloodlive.theme.say(mut v, "n", "Channel", 21.0 * k, bloodlive.theme.SEMIBOLD, 0xFFFFFF) }
+                    if c.bar_show { bloodlive.theme.say(mut v, "p", "What is on, and what comes next", 14.5 * k, bloodlive.theme.REGULAR, sk.soft) }
+                }
+            }
+            let top: f32 = 0.0
+            for m in s.bar_marks() { if m.at == bloodlive.bar.TOP { top += m.w + 6.0 * k } }
+            v.row("facts", ui.Box { w: .Fill, h: bloodlive.theme.fixed(mid * 2.0), gap: 16.0 * k, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, right: edge + top + 34.0 * k, top: 0.0, bottom: 0.0 } }) { mut v =>
+                if c.bar_quality { bloodlive.theme.say(mut v, "q", "1080p", 13.5 * k, bloodlive.theme.MEDIUM, sk.soft) }
+                if c.bar_clock { bloodlive.theme.say(mut v, "c", s.clock(s.now), 13.5 * k, bloodlive.theme.MEDIUM, 0xFFFFFF) }
+            }
+            v.canvas("time", ui.Size { w, h: tall }) { mut cx, _ =>
+                let y = foot + 19.0 * k
+                let caps = if sk.sharp { 0 } else { ui.CAP_ROUND }
+                let thick = [3.0f32, 5.0, 9.0][std.num.min(c.bar_line, 2)] * k
+                let a = edge + 134.0 * k
+                let b = w - a - 38.0 * k
+                let x = a + (b - a) * 0.62
+                cx.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(b, y), ui.canvas.StrokeStyle { width: thick, ink: bloodlive.theme.tint(0xFFFFFF, 0.24), caps })
+                cx.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(x, y), ui.canvas.StrokeStyle { width: thick, ink: bloodlive.theme.ink(lit(s)), caps })
+                cx.line(ui.canvas.Pt.new(x - 0.05, y), ui.canvas.Pt.new(x + 0.05, y), ui.canvas.StrokeStyle { width: thick + 8.0 * k, ink: bloodlive.theme.ink(0xFFFFFF), caps: ui.CAP_ROUND })
+            }
+            v.decorative()
+        }
+        placed(mut v, "none", ui.Rect { x: 22.0, y: tall + 14.0, w: 200.0, h: 20.0 }) { mut v => bloodlive.theme.say(mut v, "t", "Not shown", 13.0, bloodlive.theme.MEDIUM, sk.muted) }
+        // The one in the hand is drawn last, over the others.
+        for pass in 0..2u64 {
+            for m in s.bar_marks() {
+                let mine = if s.held is .Some(h) { h.id == m.id } else { false }
+                if mine == (pass == 0) { continue }
+                bar_mark(s, mut v, m, mine)
+            }
+        }
+    }
+}
+
+priv fn bar_mark(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, m: bloodlive.bar.Mark, held: bool) {
+    let sk = s.skin()
+    let (icon, name) = emblem(m.id)
+    let h = if m.id == "vol" { std.num.min(m.w, 44.0 * bloodlive.bar.shrunk(bloodlive.view.sample_width(s.w), s.w)) } else if m.at == bloodlive.bar.TOP { m.w * 0.93 } else { m.w }
+    let x = v.spring("x-${m.id}", m.x, motion.SWIFT)
+    let y = v.spring("y-${m.id}", m.y, motion.SWIFT)
+    if held { if s.held is .Some(at) { x = at.x; y = at.y } }
+    placed(mut v, "m-${m.id}", ui.Rect { x: std.num.max(x - m.w / 2.0, 0.0), y: std.num.max(y - h / 2.0, 0.0), w: m.w, h }) { mut v =>
+        let (look, ink) = plate_of(s, m.id, false, m.w)
+        if m.at == bloodlive.bar.HIDDEN { look.bg = .Some(bloodlive.theme.ink(sk.raised)); look.hover_bg = .Some(bloodlive.theme.ink(sk.raised_over)); ink = sk.soft }
+        else if m.id == "vol" || m.at == bloodlive.bar.TOP { look = ui.Style { radius: sk.r(10.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.12)) }; ink = 0xFFFFFF }
+        if s.chosen == m.id { look.border_w = 2.0; look.border = .Some(bloodlive.theme.ink(0xFFFFFF)) }
+        let id = m.id.clone()
+        v.row("b", ui.Box { w: bloodlive.theme.fixed(m.w), h: bloodlive.theme.fixed(h), align: .Center, justify: if m.id == "vol" && m.w > 60.0 { .Start } else { .Center }, gap: 5.0, pad: ui.Insets.xy(if m.id == "vol" && m.w > 60.0 { 8.0 } else { 0.0 }, 0.0), style: v.style(look) }) { mut v =>
+            v.on_click(.BarPick(m.id.clone()))
+            v.on_drag { ev => .Some(.BarHold { id: id.clone(), stage: match ev.kind { .Start => .Begin, .End => .Over, .Cancel => .Off, _ => .Go }, dx: ev.dx, dy: ev.dy }) }
+            v.describe_click_label("$name, ${bloodlive.bar.PLACES[m.at]}")
+            bloodlive.icon.show(mut v, "i", icon, h * 0.46, bloodlive.theme.ink(ink))
+            if m.id == "vol" && m.w > 60.0 { v.rect("l", ui.Box { w: bloodlive.theme.fixed(m.w * 0.55), h: bloodlive.theme.fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(bloodlive.theme.ink(lit(s))) }) }) }
+        }
+    }
+}
+
+priv fn player_tab(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, w: f32, plate: ui.StyleId) {
+    let sk = s.skin()
+    v.col("arrange", ui.Box { h: .Hug, style: plate }) { mut v =>
+        bar_preview(s, mut v, w)
         rule(sk, mut v, "r0")
+        if s.chosen.is_empty() {
+            deed(sk, mut v, "hint", "Arrange the controls", "Drag them where you want them, or click one to move it step by step.", w, 160.0) { mut v => button(sk, mut v, "b", .Some(.Back), "Reset", .Quiet, .BarPlain) }
+        } else {
+            let id = s.chosen.clone()
+            let at = bloodlive.bar.place_of(s.bar(), id)
+            v.row("one", ui.Box { h: bloodlive.theme.fixed(74.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 22.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                bloodlive.theme.line(mut v, "n", emblem(id).1, 15.0, bloodlive.theme.MEDIUM, sk.text, w - 580.0)
+                v.space()
+                if at != bloodlive.bar.HIDDEN {
+                    icon_button(sk, mut v, "l", .Left, "Move it left", 38.0, sk.soft, .BarNudge { id: id.clone(), right: false })
+                    icon_button(sk, mut v, "r", .Right, "Move it right", 38.0, sk.soft, .BarNudge { id: id.clone(), right: true })
+                }
+                choices(sk, mut v, "at", bloodlive.bar.PLACES, [], at, "bar-pill") { i => .BarPut { id: id.clone(), at: i } }
+                icon_button(sk, mut v, "x", .Check, "Done with this one", 38.0, sk.soft, .BarPick(id.clone()))
+            }
+        }
+    }
+    topic(sk, mut v, "h-look", "Look")
+    v.col("look", ui.Box { h: .Hug, style: plate }) { mut v =>
+        pick(sk, mut v, "size", "Button size", "", ["Small", "Medium", "Large"], s.cfg.bar_size, w) { i => .Knob(.BarSize, i) }
+        rule(sk, mut v, "r0")
+        pick(sk, mut v, "form", "Button shape", "", ["Theme", "Round", "Square", "Icons only"], s.cfg.bar_form, w) { i => .Knob(.BarForm, i) }
+        rule(sk, mut v, "r1")
+        pick(sk, mut v, "back", "Behind the buttons", "", ["Shade", "Floating panels", "Nothing"], s.cfg.bar_back, w) { i => .Knob(.BarBack, i) }
+        if s.cfg.bar_back != 2 {
+            rule(sk, mut v, "r2")
+            deed(sk, mut v, "dark", "How solid it is", "${s.cfg.bar_dark}%", w, 270.0) { mut v => slider(sk, mut v, "s", "How solid the bar is", s.cfg.bar_dark.to_f32() / 100.0, 260.0) { x => .Knob(.BarDark, (x * 20.0 + 0.5).to_u64() * 5) } }
+        }
+        rule(sk, mut v, "r3")
+        pick(sk, mut v, "ink", "Color", "The play button, volume and time bar.", bloodlive.bar.INKS, s.cfg.bar_ink, w) { i => .Knob(.BarInk, i) }
+        rule(sk, mut v, "r4")
+        pick(sk, mut v, "line", "Time bar", "", ["Thin", "Medium", "Thick"], s.cfg.bar_line, w) { i => .Knob(.BarLine, i) }
+        rule(sk, mut v, "r5")
+        switch(s, mut v, .BarName, "name", "Channel name", "Along the top, beside the way back.", w)
+        rule(sk, mut v, "r6")
+        switch(s, mut v, .BarShow, "show", "Programme", "What is on, and what comes next.", w)
+        rule(sk, mut v, "r7")
+        switch(s, mut v, .BarQuality, "quality", "Picture quality", "Such as 1080p.", w)
+        rule(sk, mut v, "r8")
+        switch(s, mut v, .BarClock, "clock", "Clock", "The time of day.", w)
+    }
+    topic(sk, mut v, "h-feel", "Effects and mouse")
+    v.col("feel", ui.Box { h: .Hug, style: plate }) { mut v =>
+        switch(s, mut v, .Swell, "swell", "Buttons grow under the pointer", "Off keeps them the same size.", w)
+        rule(sk, mut v, "r0")
+        pick(sk, mut v, "spark", "Sparks when you click", "", ["Everywhere", "Not in the player", "Never"], s.cfg.spark, w) { i => .Knob(.Spark, i) }
+        rule(sk, mut v, "r1")
+        switch(s, mut v, .Tap, "tap", "Click the picture to pause", "Click again to go on.", w)
+        rule(sk, mut v, "r2")
+        switch(s, mut v, .Double, "double", "Double-click for full screen", "And again to leave it.", w)
+        rule(sk, mut v, "r3")
         switch(s, mut v, .Wheel, "wheel", "Mouse wheel changes the volume", "While the pointer is over the picture.", w)
+        rule(sk, mut v, "r4")
+        pick(sk, mut v, "hide", "Hide the controls after", "", ["2 s", "3 s", "5 s", "10 s"], place([2, 3, 5, 10], s.cfg.hide), w) { i => .Knob(.Hide, [2u64, 3, 5, 10][i]) }
     }
 }
 

@@ -75,7 +75,15 @@ pub enum Knob {
     Resume, Startup, Updates, Remind, Guard, Software
     Denoise, Deint, Bright, Contrast, Color, Gamma, Shape, Buffer, JumpBy, Boost, Speakers, Talk, SubTalk, SubAuto
     NextOne, PickUp, Reopen, Hide, Wheel
+    Tap, Double, Swell, Spark, BarSize, BarForm, BarBack, BarDark, BarInk, BarLine, BarName, BarShow, BarQuality, BarClock, NamesTwo
 }
+
+/// How far a drag is.
+@derive(Copy, Eq)
+pub enum Stage { Begin, Go, Over, Off }
+
+/// A control of the bar in the viewer's hand: where it was taken from, and where it is.
+pub struct Held { pub id: str, pub from_x: f32, pub from_y: f32, pub x: f32, pub y: f32, pub before: Vec<bloodlive.bar.Part> }
 
 pub enum Msg {
     Go(Page)
@@ -123,6 +131,14 @@ pub enum Msg {
     Calm(bool)
     Knob(Knob, u64)
     Tab(u64)
+    /// The preview of the player's bar: a control is chosen, dragged, put in a place, or moved a step.
+    BarPick(str)
+    BarHold { id: str, stage: Stage, dx: f32, dy: f32 }
+    BarPut { id: str, at: u64 }
+    BarNudge { id: str, right: bool }
+    BarPlain
+    /// The names in the guide are this wide now; true once they are let go of.
+    Names(f32, bool)
     Dismiss
     Nothing
 
@@ -372,6 +388,9 @@ pub struct State {
     pub muted: bool = false
     pub aspect: u64 = 0
     pub comparing: bool = false
+    /// The control of the bar that is being changed in Settings, and the one being dragged.
+    pub chosen: str = ""
+    pub held: Option<Held> = .None
     /// Where the line is, as a share of the picture's width.
     pub split: f32 = 0.5
     /// The picture in Settings that shows what the filters do.
@@ -401,12 +420,16 @@ pub struct State {
 }
 
 pub const FREE_LIST: str = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"
-pub const VERSION: str = "0.4.0"
+pub const VERSION: str = "0.5.0"
 pub const ASPECTS: [str; 4] = ["Fit", "16:9", "4:3", "Fill"]
 pub const SPEEDS: [str; 5] = ["0.25", "0.5", "1", "1.5", "2"]
 pub const SPEED_1: u64 = 2
 /// The tab of Settings with the picture on it.
-pub const PICTURE_TAB: u64 = 3
+/// The least and the most room the names in the guide take.
+pub const NAMES_LEAST: f32 = 90.0
+pub const NAMES_MOST: f32 = 520.0
+pub const PLAYER_TAB: u64 = 3
+pub const PICTURE_TAB: u64 = 4
 
 pub fn State.skin(s: State) -> bloodlive.theme.Skin { bloodlive.theme.skin(s.cfg.theme) }
 
@@ -421,7 +444,10 @@ pub fn State.controls(s: State) -> bool {
 pub fn State.busy(s: State) -> bool { s.finding || s.notes || s.sheet != .None || s.ask.is_some() }
 
 /// Whether the pointer is on the shaded strips the player's controls stand on.
-pub fn State.on_bars(s: State) -> bool { !s.float && s.controls() && (s.py < 74.0 || s.py > s.h - if s.can_seek() { 126.0 } else { 88.0 }) }
+pub fn State.on_bars(s: State) -> bool { !s.float && s.controls() && (s.py < 74.0 || s.py > s.h - bloodlive.view.low_height(s)) }
+
+/// How wide the names in the guide are in a window of `w`.
+pub fn State.names_w(s: State, w: f32) -> f32 { std.num.clamp(s.cfg.names.to_f32(), NAMES_LEAST, std.num.max(std.num.min(NAMES_MOST, w * 0.5), NAMES_LEAST)) }
 
 /// Seconds the controls stay after the last move.
 pub fn State.linger(s: State) -> f64 { if s.float { 1.6 } else { std.num.max(s.cfg.hide, 1).to_f64() - 0.2 } }

@@ -1,0 +1,207 @@
+/// The player's bar: which controls it has, and where each one stands. The player and the preview in
+/// Settings draw from the same places.
+namespace bloodlive.bar
+
+/// Places a control can have.
+pub const HIDDEN: u64 = 0
+pub const LEFT: u64 = 1
+pub const MIDDLE: u64 = 2
+pub const RIGHT: u64 = 3
+pub const TOP: u64 = 4
+pub const PLACES: [str; 5] = ["Hidden", "Left", "Middle", "Right", "Top"]
+
+@derive(std.Json, Eq)
+pub struct Part { pub id: str, pub at: u64 }
+
+/// Every control there is, in the order they stand before anyone moves them.
+priv const IDS: [str; 23] = [
+    "vol", "fav", "prev", "back", "play", "ahead", "next", "live", "list", "spd", "aud", "sub", "asp", "pip", "ful"
+    "rec", "wall", "st", "slow", "stop", "find", "guide", "home"
+]
+priv const AT: [u64; 23] = [1, 2, 2, 0, 2, 0, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 0, 0, 0, 0, 0]
+
+/// The viewer's arrangement, with controls a newer version brought added at the end of their place.
+pub fn parts(saved: [Part]) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in saved {
+        let known = false
+        for id in IDS { if id == p.id { known = true } }
+        for o in out { if o.id == p.id { known = false } }
+        if known { out.push(Part { id: p.id.clone(), at: if p.at > TOP { HIDDEN } else { p.at } }) }
+    }
+    for i in 0..23u64 {
+        let there = false
+        for o in out { if o.id == IDS[i] { there = true } }
+        if !there { out.push(Part { id: IDS[i].clone(), at: AT[i] }) }
+    }
+    out
+}
+
+pub fn place_of(list: [Part], id: str) -> u64 {
+    for p in list { if p.id == id { return p.at } }
+    HIDDEN
+}
+
+/// The list with `id` moved to be number `n` of place `at`.
+pub fn moved(list: [Part], id: str, at: u64, n: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let seen: u64 = 0
+    let done = false
+    for p in list {
+        if p.id == id { continue }
+        if p.at == at {
+            if seen == n && !done { out.push(Part { id: id.clone(), at }); done = true }
+            seen += 1
+        }
+        out.push(p.clone())
+    }
+    if !done { out.push(Part { id: id.clone(), at }) }
+    out
+}
+
+/// The list with `id` one step further left or right, on into the next place along the bottom.
+pub fn nudged(list: [Part], id: str, right: bool) -> Vec<Part> {
+    let at = place_of(list, id)
+    let n: u64 = 0
+    let many: u64 = 0
+    for p in list { if p.at == at { if p.id == id { n = many }; many += 1 } }
+    if right {
+        if n + 1 < many { return moved(list, id, at, n + 1) }
+        if at == LEFT || at == MIDDLE { return moved(list, id, at + 1, 0) }
+    } else {
+        if n > 0 { return moved(list, id, at, n - 1) }
+        if at == MIDDLE || at == RIGHT { return moved(list, id, at - 1, 99) }
+    }
+    moved(list, id, at, n)
+}
+
+/// A control in its place: the middle of it, and how wide it is.
+@derive(Eq)
+pub struct Spot { pub id: str, pub at: u64, pub x: f32, pub w: f32 }
+
+pub const GAP: f32 = 8.0
+pub const VOLUME: f32 = 200.0
+/// One control along the top.
+pub const PLATE: f32 = 41.0
+
+/// How large the three sizes of buttons are.
+pub fn size_of(k: u64) -> f32 { if k == 0 { 36.0 } else if k == 2 { 52.0 } else { 44.0 } }
+
+priv fn width(id: str, size: f32) -> f32 { if id == "vol" { VOLUME } else if id == "play" { size + 10.0 } else { size } }
+
+/// Where everything of `list` stands along a bar from `left` on that is `w` wide. A window too
+/// narrow for all of it gets smaller buttons.
+pub fn lay(list: [Part], left: f32, w: f32, size: f32) -> Vec<Spot> {
+    let need: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for p in list { need[p.at] += width(p.id, size) + GAP }
+    let side: f32 = 24.0
+    let room = w - side * 2.0 - GAP
+    let k = std.num.min(1.0, room / std.num.max(need[LEFT] + need[MIDDLE] + need[RIGHT], 1.0))
+    let out: Vec<Spot> = []
+    for at in [LEFT, MIDDLE, RIGHT] {
+        let long = std.num.max(need[at] - GAP, 0.0) * k
+        let pen = if at == LEFT { side } else if at == RIGHT { w - side - long } else {
+            // In the middle of the window unless one of the sides reaches that far.
+            std.num.max(std.num.min((w - long) / 2.0, w - side - need[RIGHT] * k - long - GAP), side + need[LEFT] * k + GAP)
+        }
+        for p in list {
+            if p.at != at { continue }
+            let wide = width(p.id, size) * k
+            out.push(Spot { id: p.id.clone(), at, x: left + pen + wide / 2.0, w: wide })
+            pen += wide + GAP * k
+        }
+    }
+    let pen = w - 18.0
+    for i in 0..list.len() {
+        let p = list[list.len() - 1 - i]
+        if p.at != TOP { continue }
+        let wide = if p.id == "vol" { VOLUME } else { PLATE }
+        out.push(Spot { id: p.id.clone(), at: TOP, x: left + pen - wide / 2.0, w: wide })
+        pen -= wide + 6.0
+    }
+    out
+}
+
+/// How much of the top the controls there take.
+pub fn top_width(spots: [Spot]) -> f32 {
+    let sum: f32 = 0.0
+    for p in spots { if p.at == TOP { sum += p.w + 6.0 } }
+    sum
+}
+
+// --- The preview ---
+
+/// The height of the picture in the preview, and of a row of controls that are not shown.
+pub const SHOW_H: f32 = 250.0
+pub const TRAY: f32 = 34.0
+priv const TRAY_STEP: f32 = 42.0
+priv const TRAY_TOP: f32 = 44.0
+
+/// A control in the preview: its middle and its width there.
+@derive(Eq)
+pub struct Mark { pub id: str, pub at: u64, pub x: f32, pub y: f32, pub w: f32 }
+
+/// How much smaller than the window the preview is.
+pub fn shrunk(w: f32, window: f32) -> f32 { w / std.num.max(window, 1.0) }
+
+/// Everything in a preview `w` wide of a window `window` wide.
+pub fn marks(list: [Part], w: f32, window: f32, size: f32, floating: bool) -> Vec<Mark> {
+    let k = shrunk(w, window)
+    let edge: f32 = if floating { 16.0 } else { 0.0 }
+    let out: Vec<Mark> = []
+    for p in lay(list, edge, window - edge * 2.0, size) {
+        let y = if p.at == TOP { (37.0 + edge / 2.0) * k } else { SHOW_H - (48.0 + edge * 0.5) * k }
+        out.push(Mark { id: p.id.clone(), at: p.at, x: p.x * k, y, w: p.w * k })
+    }
+    let n: u64 = 0
+    let per = tray_row(w)
+    for p in list {
+        if p.at != HIDDEN { continue }
+        out.push(Mark { id: p.id.clone(), at: HIDDEN, x: 22.0 + TRAY / 2.0 + (n % per).to_f32() * TRAY_STEP, y: SHOW_H + TRAY_TOP + TRAY / 2.0 + (n / per).to_f32() * TRAY_STEP, w: TRAY })
+        n += 1
+    }
+    out
+}
+
+priv fn tray_row(w: f32) -> u64 { std.num.max(((w - 44.0 + TRAY_STEP - TRAY) / TRAY_STEP).to_u64(), 1) }
+
+/// The height of the preview with the controls that are not shown under it.
+pub fn preview_h(list: [Part], w: f32) -> f32 {
+    let n: u64 = 0
+    for p in list { if p.at == HIDDEN { n += 1 } }
+    let rows = std.num.max((n + tray_row(w) - 1) / tray_row(w), 1)
+    SHOW_H + TRAY_TOP + rows.to_f32() * TRAY_STEP + 10.0
+}
+
+/// The place, and the number in it, for a control let go of at `x` and `y`.
+pub fn target(all: [Mark], id: str, x: f32, y: f32, w: f32) -> (u64, u64) {
+    let at = if y > SHOW_H + 6.0 { HIDDEN } else if y < SHOW_H * 0.45 { TOP } else {
+        let left: f32 = 16.0
+        let right = w - 16.0
+        let a = w / 2.0
+        let b = w / 2.0
+        for m in all {
+            if m.id == id { continue }
+            if m.at == LEFT { left = std.num.max(left, m.x + m.w / 2.0) }
+            if m.at == RIGHT { right = std.num.min(right, m.x - m.w / 2.0) }
+            if m.at == MIDDLE { a = std.num.min(a, m.x - m.w / 2.0); b = std.num.max(b, m.x + m.w / 2.0) }
+        }
+        if x < (left + a) / 2.0 { LEFT } else if x > (right + b) / 2.0 { RIGHT } else { MIDDLE }
+    }
+    let n: u64 = 0
+    for m in all {
+        if m.id == id || m.at != at { continue }
+        let above = at == HIDDEN && m.y + TRAY / 2.0 < y
+        let below = at == HIDDEN && m.y - TRAY / 2.0 > y
+        if above || (!below && m.x < x) { n += 1 }
+    }
+    (at, n)
+}
+
+// --- Colours ---
+
+pub const INKS: [str; 6] = ["Theme", "White", "Red", "Amber", "Green", "Blue"]
+priv const RGB: [u32; 6] = [0, 0xFAFAFA, 0xF0364F, 0xF2B544, 0x4CC38A, 0x5AA5FF]
+
+/// The colour of the play button and of how far along things are. None leaves it to the theme.
+pub fn ink_of(k: u64) -> Option<u32> { if k == 0 || k > 5 { .None } else { .Some(RGB[k]) } }

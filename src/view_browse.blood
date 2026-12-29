@@ -310,11 +310,10 @@ pub fn live(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
 // --- Guide ---
 
 pub const LANE_H: f32 = 70.0
-priv const NAMES: f32 = 214.0
 /// Minutes across the guide.
 priv const SPAN: i64 = 10800
 
-priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32, order: u64) {
+priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32, names: f32, order: u64) {
     let sk = s.skin()
     let ix = s.guide_shown[at]
     let c = s.lib.channels[ix]
@@ -325,11 +324,20 @@ priv fn lane(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, at: u64, w: f32,
     let k = w / SPAN.to_f32()
     v.row_ix(at, ui.Box { h: bloodlive.theme.fixed(LANE_H), style: v.style(arrive(ui.Style {}, bloodlive.fx.rise(s.age(), order))) }) { mut v =>
         let st = v.style(ui.Style { radius: sk.r(12.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.07)) })
-        v.row("name", ui.Box { w: bloodlive.theme.fixed(NAMES - 10.0), h: bloodlive.theme.fixed(LANE_H - 8.0), gap: 10.0, align: .Center, style: st, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.row("name", ui.Box { w: bloodlive.theme.fixed(names - 10.0), h: bloodlive.theme.fixed(LANE_H - 8.0), gap: 10.0, align: .Center, style: st, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             v.on_click(.Play(ix))
             v.describe_click_label("Watch ${c.name}")
-            logo(s, mut v, "l", ix, 58.0, 40.0, bloodlive.theme.ink(sk.card))
-            bloodlive.theme.line(mut v, "t", c.name, 14.0, bloodlive.theme.SEMIBOLD, sk.text, NAMES - 98.0)
+            // Where there is little room, it goes to the name.
+            let pictured = names >= 160.0
+            if pictured { logo(s, mut v, "l", ix, 58.0, 40.0, bloodlive.theme.ink(sk.card)) }
+            let room = names - if pictured { 98.0 } else { 30.0 }
+            if s.cfg.names_two {
+                let (one, two) = bloodlive.theme.fold(mut v, c.name, 14.0, bloodlive.theme.SEMIBOLD, room)
+                v.col("two", ui.Box { w: bloodlive.theme.fixed(room), h: .Hug }) { mut v =>
+                    bloodlive.theme.say(mut v, "t", one, 14.0, bloodlive.theme.SEMIBOLD, sk.text)
+                    if !two.is_empty() { bloodlive.theme.say(mut v, "u", two, 14.0, bloodlive.theme.SEMIBOLD, sk.text) }
+                }
+            } else { bloodlive.theme.line(mut v, "t", c.name, 14.0, bloodlive.theme.SEMIBOLD, sk.text, room) }
         }
         gap(mut v, "g", 1.0)
         v.rect("g2", ui.Box { w: bloodlive.theme.fixed(9.0), h: bloodlive.theme.fixed(1.0) })
@@ -382,13 +390,13 @@ pub fn guide_key(shelf: bloodlive.Shelf) -> str {
 }
 
 /// Names the category the guide is on, and opens the list of them.
-priv fn guide_button(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>) {
+priv fn guide_button(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, names: f32) {
     let sk = s.skin()
     let st = v.style(ui.Style { radius: sk.r(12.0), bg: .Some(bloodlive.theme.ink(if s.guide_menu { sk.raised_over } else { sk.raised })), hover_bg: .Some(bloodlive.theme.ink(sk.raised_over)) })
-    v.row("cat", ui.Box { w: bloodlive.theme.fixed(NAMES - 10.0), h: bloodlive.theme.fixed(38.0), align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+    v.row("cat", ui.Box { w: bloodlive.theme.fixed(names - 10.0), h: bloodlive.theme.fixed(38.0), align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         v.on_click(.GuideMenu)
         v.describe_click_label("Category: ${s.guide_name()}")
-        bloodlive.theme.line(mut v, "t", s.guide_name(), 14.0, bloodlive.theme.SEMIBOLD, sk.text, NAMES - 62.0)
+        bloodlive.theme.line(mut v, "t", s.guide_name(), 14.0, bloodlive.theme.SEMIBOLD, sk.text, names - 62.0)
         v.space()
         bloodlive.icon.show(mut v, "i", .Below, 15.0, bloodlive.theme.ink(sk.soft))
     }
@@ -425,7 +433,8 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
         else { empty(sk, mut v, .Guide, "No guide for these channels", "Edit the source in Settings to give it a guide address.") }
         return
     }
-    let w = std.f32.floor(vp.w - EDGE * 2.0 - NAMES)
+    let names = s.names_w(vp.w)
+    let w = std.f32.floor(vp.w - EDGE * 2.0 - names)
     let k = w / SPAN.to_f32()
     v.stack("guide", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("in", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
         v.row("bar", ui.Box { h: bloodlive.theme.fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
@@ -445,7 +454,7 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
             icon_button(sk, mut v, "r", .Right, "Later", 38.0, sk.soft, .Shift(5400))
         }
         v.row("hours", ui.Box { h: bloodlive.theme.fixed(HOURS_H), align: .Center }) { mut v =>
-            guide_button(s, mut v)
+            guide_button(s, mut v, names)
             v.rect("g", ui.Box { w: bloodlive.theme.fixed(10.0), h: bloodlive.theme.fixed(1.0) })
             for i in 0..6u64 {
                 let at = s.guide_from + i.to_i64() * 1800
@@ -464,7 +473,7 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
             let last = std.num.min(first + (vp.h / LANE_H).to_u64() + 5, s.guide_shown.len())
             v.scroll(guide_key(s.guide_shelf), ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if first > 0 { gap(mut v, "above", first.to_f32() * LANE_H) }
-                for i in first..last { lane(s, mut v, i, w, if s.guide_row == 0 { i } else { 0 }) }
+                for i in first..last { lane(s, mut v, i, w, names, if s.guide_row == 0 { i } else { 0 }) }
                 if last < s.guide_shown.len() { gap(mut v, "below", (s.guide_shown.len() - last).to_f32() * LANE_H) }
                 gap(mut v, "end", 24.0)
             }
@@ -472,10 +481,21 @@ pub fn guide(s: bloodlive.State, mut v: ui.View<bloodlive.Msg>, vp: ui.Size) {
             if x > 0.0 && x < w {
                 v.canvas("line", ui.Size { w: vp.w - EDGE * 2.0, h: vp.h - HEAD - 60.0 - HOURS_H }) { mut c, _ =>
                     let st = ui.canvas.StrokeStyle { width: 2.0, ink: bloodlive.theme.ink(sk.live), caps: ui.CAP_ROUND }
-                    c.line(ui.canvas.Pt.new(NAMES + x, 0.0), ui.canvas.Pt.new(NAMES + x, vp.h - HEAD - 60.0 - HOURS_H), st)
+                    c.line(ui.canvas.Pt.new(names + x, 0.0), ui.canvas.Pt.new(names + x, vp.h - HEAD - 60.0 - HOURS_H), st)
                 }
                 v.decorative()
             }
+        }
+    }
+    // The edge between names and programmes is dragged to give either more room.
+    let y = 44.0 + 8.0
+    placed(mut v, "edge", ui.Rect { x: EDGE + names - 11.0, y, w: 12.0, h: 1.0 }) { mut v =>
+        let grip = v.style(ui.Style { radius: sk.r(4.0), bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.0)), hover_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.14)), pressed_bg: .Some(bloodlive.theme.tint(0xFFFFFF, 0.3)) })
+        v.col("grip", ui.Box { w: bloodlive.theme.fixed(12.0), h: .Fill, align: .Center, style: grip, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+            v.on_click(.Nothing)
+            v.on_drag { ev => if ev.kind == .Cancel || ev.kind == .Start { .None } else { .Some(.Names(ev.x - EDGE + 5.0, ev.kind == .End)) } }
+            v.describe_click_label("Room for channel names")
+            v.rect("a", ui.Box { w: bloodlive.theme.fixed(3.0), h: bloodlive.theme.fixed(20.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(bloodlive.theme.ink(sk.hint)) }) })
         }
     }
     if s.guide_menu { guide_menu(s, mut v, vp) }

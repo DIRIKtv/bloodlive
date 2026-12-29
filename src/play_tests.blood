@@ -261,3 +261,33 @@ test "a jump goes as far as the viewer chose" {
     s.act(.Replay(false))
     assert s.reach.pos == 70.0
 }
+
+test "controls of the bar are dragged, put back, and set to how they were" {
+    let s = evening()
+    let at = 0.0f32
+    for m in s.bar_marks() { if m.id == "play" { at = m.x } }
+    let from = 0.0f32
+    for m in s.bar_marks() { if m.id == "ful" { from = m.x } }
+    let hold: fn(Stage, f32) -> Msg = { stage, dx => .BarHold { id: "ful", stage, dx, dy: 0.0 } }
+    s.act(hold(.Begin, 0.0))
+    s.act(hold(.Go, 2.0))
+    assert s.cfg.bar.is_empty() && s.held.is_some()
+    s.act(hold(.Go, at + 2.0 - from))
+    assert bloodlive.bar.place_of(s.bar(), "ful") == bloodlive.bar.MIDDLE && s.chosen == "ful"
+    s.act(hold(.Off, 0.0))
+    assert bloodlive.bar.place_of(s.bar(), "ful") == bloodlive.bar.RIGHT && s.held.is_none()
+    s.act(.BarPut { id: "rec", at: bloodlive.bar.LEFT })
+    s.act(.Knob(.BarBack, 1))
+    assert bloodlive.bar.place_of(s.bar(), "rec") == bloodlive.bar.LEFT
+    s.act(.BarPlain)
+    assert s.cfg.bar.is_empty() && s.cfg.bar_back == 0 && s.chosen.is_empty()
+}
+
+test "the names in the guide keep within the window" {
+    let s = evening()
+    assert s.names_w(1280.0) == 214.0
+    s.act(.Names(5.0, false))
+    assert s.names_w(1280.0) == NAMES_LEAST
+    s.act(.Names(5000.0, true))
+    assert s.names_w(1280.0) == NAMES_MOST && s.names_w(700.0) == 350.0
+}

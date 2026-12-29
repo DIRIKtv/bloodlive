@@ -26,6 +26,8 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 
 ![Picture settings: the original on the left, sharpened on the right](docs/screens/picture.jpg)
 
+![Player settings: every control can be dragged to where you want it](docs/screens/controls.png)
+
 ![The Blood theme](docs/screens/blood.png)
 
 ## What it does
@@ -35,6 +37,7 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 - **Pause and rewind live TV**, up to an hour back. Jump back 15 seconds, or as far as you set, or see that stretch again in slow motion.
 - **Catch-up:** play programmes that already aired, or start the one that is on from its beginning, on channels whose provider keeps them.
 - **Films and series** from Xtream logins, with details, "Continue watching" and the next episode by itself.
+- **A player you arrange yourself:** drag its buttons where you want them or hide them, and pick their size, shape, color and what they stand on. The hover and click effects can be switched off.
 - **Several channels at once**, up to four. The one you point at is the one you hear.
 - **A small window** that stays on top of everything else.
 - **Recording:** now, later from the guide, or every showing of a programme. Files are ordinary `.ts` video.
@@ -42,7 +45,7 @@ BloodLive comes with no channels of its own. Bring a playlist or a login, or sta
 **Finding**
 
 - **Search** covers channels, the whole guide, films and series.
-- **The guide** reads XMLTV, plain or gzipped, up to a week ahead and as far back as your provider keeps programmes. Show one category at a time, or only your favorites.
+- **The guide** reads XMLTV, plain or gzipped, up to a week ahead and as far back as your provider keeps programmes. Show one category at a time, or only your favorites. Drag the edge beside the channel names to give them more or less room, or let long names take two lines.
 - **Hide categories** you never watch with **Edit** beside "Categories".
 - **Tidy names** turn "US| ESPN ᴴᴰ" into "ESPN" with a small HD mark.
 
@@ -132,7 +135,7 @@ BloodLive needs a processor from 2013 or later (AVX2) on Windows and Linux.
 |---|---|
 | Left, Right | Back or ahead by the same jump. Previous or next channel when rewinding is off |
 | Up, Down | Volume |
-| F or F11 | Full screen |
+| F or F11 | Full screen. A double click on the picture does the same |
 | W | The small window that stays on top |
 | V | Add another channel beside this one |
 | L | Channel list |
@@ -202,7 +205,7 @@ Every update is a release with notes. To make one:
 
 1. Change the version in `package.blood` and `src/state.blood`.
 2. Describe the changes in a new section of `CHANGELOG.md`.
-3. Commit, then `git tag v0.4.0` and `git push origin main v0.3.1`.
+3. Commit, then `git tag v0.5.0` and `git push origin main v0.5.0`.
 
 GitHub Actions tests and builds each system, draws every page with the packaged app, and publishes the
 release with that changelog section as its notes.

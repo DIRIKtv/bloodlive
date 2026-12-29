@@ -4,6 +4,27 @@ Every release of BloodLive is listed here, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-28
+
+### Added
+
+- **Arrange the player yourself.** Settings has a Player page with a small copy of the player's bar. Drag any button to the left, middle, right or top, change the order, or take it off. Jump back, jump ahead, slow replay, stop, search, guide and home are there to add.
+- **Change how the player looks:** button size and shape, a shade, floating panels or nothing behind the buttons, how solid that is, the color of the play button and bars, and the thickness of the time bar. The channel name, programme, picture quality and a clock can each be shown or hidden.
+- **Switch the effects off:** buttons that grow under the pointer, and the sparks of a click, in the player only or everywhere.
+- **Room for channel names in the guide.** Drag the edge between names and programmes, or use the slider under Settings > Look. A new setting puts long names on two lines.
+- Double-click the picture for full screen. This and pausing with a click can be switched off.
+
+### Changed
+
+- The player's controls get smaller in a narrow window instead of crowding each other, and stay in reach while the channel list is open. Menus open above the button you press.
+- The controls settings moved from Playback to the new Player page.
+- Built with Blood 0.0.26.
+
+### Fixed
+
+- The line for comparing pictures moves smoothly with every picture setting. It used to restart the picture's filters at each step.
+- A white outline no longer runs around the edge of the screen in full screen.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
@@ -110,6 +131,7 @@ The first release.
 - Logins are saved unencrypted in your settings folder.
 - The Linux and macOS versions are checked automatically by drawing every page and playing a clip, not yet by hand on a real desktop.
 
+[0.5.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.5.0
 [0.4.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.4.0
 [0.3.1]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.1
 [0.3.0]: https://github.com/DIRIKtv/bloodlive/releases/tag/v0.3.0

@@ -80,6 +80,30 @@ pub struct Config {
     pub tap: bool = true
     pub double: bool = true
     pub ambient: bool = false
+
+    /// The player's bar: its controls in their places, their size and shape, what they stand on and
+    /// how dark that is in percent, the colour of what is lit, and how thick the time bar is.
+    pub bar: Vec<bloodlive.bar.Part> = []
+    pub bar_size: u64 = 1
+    /// 0 as the theme has it, 1 round, 2 square, 3 icons alone.
+    pub bar_form: u64 = 0
+    /// 0 shade, 1 floating panels, 2 nothing.
+    pub bar_back: u64 = 0
+    pub bar_dark: u64 = 93
+    pub bar_ink: u64 = 0
+    pub bar_line: u64 = 1
+    pub bar_name: bool = true
+    pub bar_show: bool = true
+    pub bar_quality: bool = true
+    pub bar_clock: bool = false
+    /// Buttons grow under the pointer, and a click throws sparks: 0 everywhere, 1 not in the player, 2 never.
+    pub swell: bool = true
+    pub spark: u64 = 0
+
+    /// How wide the names in the guide are, and whether a long one goes on on a second line.
+    pub names: u64 = 214
+    pub names_two: bool = false
+
     pub delays: Vec<Delay> = []
     /// Subtitles: size in percent, an index into the colours, percent up from the bottom, and a dark plate.
     pub sub_size: u64 = 100

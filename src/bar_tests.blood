@@ -1,0 +1,60 @@
+namespace bloodlive.bar
+
+priv fn ids(list: [Part], at: u64) -> str {
+    let out: str = ""
+    for p in list { if p.at == at { out.push("${p.id} ") } }
+    out
+}
+
+test "the bar starts as it always was, and keeps what the viewer did" {
+    let all = parts([])
+    assert ids(all, LEFT) == "vol " && ids(all, MIDDLE) == "fav prev play next live list "
+    assert ids(all, RIGHT) == "spd aud sub asp pip ful " && ids(all, TOP) == "rec wall st "
+    let mine = parts([Part { id: "ful", at: LEFT }, Part { id: "gone", at: LEFT }, Part { id: "ful", at: TOP }, Part { id: "play", at: 9 }])
+    assert ids(mine, LEFT) == "ful vol " && place_of(mine, "play") == HIDDEN && mine.len() == all.len()
+}
+
+test "controls move within their place and on into the next one" {
+    let all = parts([])
+    let a = moved(all, "ful", MIDDLE, 2)
+    assert ids(a, MIDDLE) == "fav prev ful play next live list " && ids(a, RIGHT) == "spd aud sub asp pip "
+    assert ids(nudged(all, "prev", false), MIDDLE) == "prev fav play next live list "
+    assert ids(nudged(all, "prev", true), MIDDLE) == "fav play prev next live list "
+    assert ids(nudged(all, "vol", true), MIDDLE).starts_with("vol fav")
+    assert ids(nudged(all, "spd", false), MIDDLE).ends_with("list spd ")
+    assert ids(nudged(all, "ful", true), RIGHT) == ids(all, RIGHT) && ids(nudged(all, "rec", false), TOP) == ids(all, TOP)
+}
+
+test "nothing on the bar overlaps, however narrow the window or large the buttons" {
+    let crowd = parts([])
+    for id in ["back", "ahead", "slow", "stop", "find"] { crowd = moved(crowd, id, MIDDLE, 99) }
+    for list in [parts([]), crowd] {
+        for w in [640.0f32, 980.0, 1280.0, 2560.0] {
+            for k in 0..3u64 {
+                let end: f32 = 0.0
+                for p in lay(list, 0.0, w, size_of(k)) {
+                    if p.at == TOP { continue }
+                    assert p.x - p.w / 2.0 > end - 0.01
+                    end = p.x + p.w / 2.0
+                }
+                assert end <= w - 23.9
+            }
+        }
+    }
+    let wide = lay(parts([]), 0.0, 1280.0, 44.0)
+    for p in wide { if p.id == "vol" { assert p.x == 124.0 } }
+}
+
+test "a control goes where it is let go of" {
+    let list = parts([])
+    let all = marks(list, 820.0, 1280.0, 44.0, false)
+    let play: f32 = 0.0
+    for m in all { if m.id == "play" { play = m.x } }
+    assert target(all, "ful", play + 1.0, 220.0, 820.0) == (MIDDLE, 3)
+    assert target(all, "ful", 5.0, 220.0, 820.0) == (LEFT, 0)
+    assert target(all, "vol", 815.0, 220.0, 820.0) == (RIGHT, 6)
+    assert target(all, "vol", 815.0, 20.0, 820.0) == (TOP, 3)
+    assert target(all, "vol", 5.0, SHOW_H + 60.0, 820.0) == (HIDDEN, 0)
+    assert preview_h(list, 820.0) == preview_h(parts([Part { id: "vol", at: HIDDEN }]), 820.0)
+    assert preview_h(list, 200.0) > preview_h(list, 820.0)
+}

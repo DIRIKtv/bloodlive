@@ -639,6 +639,8 @@ pub fn State.knob(s: State, k: Knob) -> u64 {
         .Denoise => c.denoise, .Deint => c.deint, .Bright => c.bright, .Contrast => c.contrast, .Color => c.color, .Gamma => c.gamma, .Shape => c.shape
         .Buffer => c.buffer, .JumpBy => c.jump, .Boost => c.boost, .Speakers => c.speakers, .Talk => c.talk, .SubTalk => c.sub_talk, .SubAuto => on(c.sub_auto)
         .NextOne => on(c.next), .PickUp => on(c.pick_up), .Reopen => on(c.reopen), .Hide => c.hide, .Wheel => on(c.wheel)
+        .Tap => on(c.tap), .Double => on(c.double), .Swell => on(c.swell), .BarName => on(c.bar_name), .BarShow => on(c.bar_show), .BarQuality => on(c.bar_quality), .BarClock => on(c.bar_clock), .NamesTwo => on(c.names_two)
+        .Spark => c.spark, .BarSize => c.bar_size, .BarForm => c.bar_form, .BarBack => c.bar_back, .BarDark => c.bar_dark, .BarInk => c.bar_ink, .BarLine => c.bar_line
     }
 }
 
@@ -688,9 +690,52 @@ priv fn State.turn(mut s: State, k: Knob, v: u64) {
         .Reopen => s.cfg.reopen = on
         .Hide => s.cfg.hide = v
         .Wheel => s.cfg.wheel = on
+        .Tap => s.cfg.tap = on
+        .Double => s.cfg.double = on
+        .Swell => s.cfg.swell = on
+        .BarName => s.cfg.bar_name = on
+        .BarShow => s.cfg.bar_show = on
+        .BarQuality => s.cfg.bar_quality = on
+        .BarClock => s.cfg.bar_clock = on
+        .NamesTwo => s.cfg.names_two = on
+        .Spark => s.cfg.spark = v
+        .BarSize => s.cfg.bar_size = v
+        .BarForm => s.cfg.bar_form = v
+        .BarBack => s.cfg.bar_back = v
+        .BarDark => s.cfg.bar_dark = std.num.min(v, 100)
+        .BarInk => s.cfg.bar_ink = v
+        .BarLine => s.cfg.bar_line = v
     }
     s.todo.push(.Dress)
     s.todo.push(.Save)
+}
+
+/// The player's bar as the viewer has it.
+pub fn State.bar(s: State) -> Vec<bloodlive.bar.Part> { bloodlive.bar.parts(s.cfg.bar) }
+
+/// The preview of the bar in Settings.
+pub fn State.bar_marks(s: State) -> Vec<bloodlive.bar.Mark> {
+    bloodlive.bar.marks(s.bar(), bloodlive.view.sample_width(s.w), s.w, bloodlive.bar.size_of(s.cfg.bar_size), s.cfg.bar_back == 1)
+}
+
+/// A control in the preview is dragged; the others make room as it goes.
+priv fn State.carry(mut s: State, id: str, stage: Stage, dx: f32, dy: f32) {
+    if stage == .Begin {
+        for m in s.bar_marks() { if m.id == id { s.held = .Some(Held { id: id.clone(), from_x: m.x, from_y: m.y, x: m.x, y: m.y, before: s.bar() }) } }
+        return
+    }
+    let .Some(h) = s.held.take() else { return }
+    if stage == .Off { s.cfg.bar = h.before; return }
+    h.x = h.from_x + dx
+    h.y = h.from_y + dy
+    // A hand that shakes a little on a click moves nothing.
+    if std.f32.abs(dx) + std.f32.abs(dy) > 5.0 {
+        let (at, n) = bloodlive.bar.target(s.bar_marks(), id, h.x, h.y, bloodlive.view.sample_width(s.w))
+        s.cfg.bar = bloodlive.bar.moved(s.bar(), id, at, n)
+        s.chosen = id.clone()
+    }
+    if stage == .Over { s.todo.push(.Save); return }
+    s.held = .Some(h)
 }
 
 /// Gives the picture shape `a`, an index into `ASPECTS`.
@@ -715,6 +760,35 @@ pub fn State.air_url(s: State) -> str {
 pub fn State.act(mut s: State, move msg: Msg) {
     match move msg {
         .Knob(k, v) => s.turn(k, v)
+        .BarPick(id) => s.chosen = if s.chosen == id { "" } else { id }
+        .BarPut { id, at } => {
+            if bloodlive.bar.place_of(s.bar(), id) != at { s.cfg.bar = bloodlive.bar.moved(s.bar(), id, at, 99) }
+            s.chosen = id
+            s.todo.push(.Save)
+        }
+        .BarNudge { id, right } => { s.cfg.bar = bloodlive.bar.nudged(s.bar(), id, right); s.todo.push(.Save) }
+        .BarHold { id, stage, dx, dy } => s.carry(id, stage, dx, dy)
+        .BarPlain => {
+            let d = bloodlive.store.Config {}
+            s.cfg.bar.clear()
+            s.cfg.bar_size = d.bar_size
+            s.cfg.bar_form = d.bar_form
+            s.cfg.bar_back = d.bar_back
+            s.cfg.bar_dark = d.bar_dark
+            s.cfg.bar_ink = d.bar_ink
+            s.cfg.bar_line = d.bar_line
+            s.cfg.bar_name = d.bar_name
+            s.cfg.bar_show = d.bar_show
+            s.cfg.bar_quality = d.bar_quality
+            s.cfg.bar_clock = d.bar_clock
+            s.chosen = ""
+            s.held = .None
+            s.todo.push(.Save)
+        }
+        .Names(x, done) => {
+            s.cfg.names = std.num.clamp(x, NAMES_LEAST, NAMES_MOST).to_u64()
+            if done { s.todo.push(.Save) }
+        }
         .Tab(t) => { s.tab = t; s.since = s.t - 0.2; s.hot = ui.Rect.zero() }
 
         .Scrub(x) => s.scrub = x

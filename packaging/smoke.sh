@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 sh tools/shots.sh "$exe" shots home live guide categories settings welcome search aurora blood
 pages="home live guide categories settings welcome search aurora blood"
 # The pages that need a provider login, answered by the made-up one.
-for few in "demand film series show" "tapes hiding playback subtitles" "recording app update limit picture"; do
+for few in "demand film series show" "tapes hiding playback subtitles" "recording app update limit picture controls"; do
     ARGS="--source Provider" sh tools/shots.sh "$exe" shots $few
     pages="$pages $few"
 done
